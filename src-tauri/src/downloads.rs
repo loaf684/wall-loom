@@ -251,6 +251,23 @@ pub fn plain_dir(app: &AppHandle) -> String {
     plain(&download_dir(app))
 }
 
+/// The folder downloads fall back to when the user has not chosen one.
+pub fn plain_default_dir(app: &AppHandle) -> String {
+    plain(&default_dir(app))
+}
+
+/// Forget the chosen folder so downloads return to the default one. Files already
+/// downloaded stay where they are; only the destination changes.
+pub fn reset_download_dir(app: &AppHandle) -> Result<String, String> {
+    let dir = default_dir(app);
+    fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", plain(&dir)))?;
+    let mut current = settings(app);
+    current.download_dir = String::new();
+    write_settings(app, &current)?;
+    allow_in_webview(app, &dir);
+    Ok(plain(&dir))
+}
+
 /// Delete several files in one pass; the index is written once at the end.
 pub fn delete_many(app: &AppHandle, files: &[String]) -> Deleted {
     let dir = download_dir(app);

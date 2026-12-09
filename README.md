@@ -50,9 +50,11 @@ npx @tauri-apps/cli@2 build --bundles nsis
   Wallhaven's API is read-only for favourites, so this list is device-local.
 - **Downloads**: every file the app fetches lands in the download folder shown at the top of
   this view (`%LOCALAPPDATA%\com.wallloom.app\wallpapers` by default, **Change folder…** picks
-  another one with the native dialog). Each tile shows the file's resolution, size and
-  timestamp, with *Set wallpaper* (no second download) and a one-click *Delete*; **Select all**
-  and the per-tile checkboxes delete any number of files in one action (`Delete N files`).
+  another one with the native dialog, **Use default folder** puts it back — files already
+  downloaded are never moved or deleted by either). Each tile shows the file's resolution,
+  size and timestamp, with *Set wallpaper* (no second download) and a one-click *Delete*;
+  **Select all** and the per-tile checkboxes delete any number of files in one action
+  (`Delete N files`).
   *Open folder* reveals the download folder in Explorer. Files downloaded before this version
   have no recorded metadata, so they are listed by file name and open full size in the detail
   panel; everything downloaded from now on shows a real thumbnail. The setting and the
@@ -111,7 +113,7 @@ inline SVG in `ui/index.html`.
 ```
 src-tauri/src/api.rs        Wallhaven client: filter validation, query building, LRU page cache, throttle
 src-tauri/src/wallpaper.rs  download + registry style (WallpaperStyle/TileWallpaper) + SystemParametersInfoW
-src-tauri/src/downloads.rs  download folder (configurable), on-disk listing, delete/reveal, metadata index
+src-tauri/src/downloads.rs  download folder (configurable + resettable), on-disk listing, delete/reveal, metadata index
 src-tauri/src/main.rs       Tauri commands: search, apply_wallpaper, apply_download, save_wallpaper,
                             downloads_*, open_url, app_version, build_kind
 src-tauri/capabilities/     window permissions (core defaults + updater + dialog)

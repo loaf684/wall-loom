@@ -72,6 +72,7 @@ const state = {
   favorites: new Map(),
   downloads: [],
   downloadDir: "",
+  defaultDownloadDir: "",
   selection: new Set(),
   modalIndex: -1,
   modalOpener: null,
@@ -764,6 +765,7 @@ async function renderDownloads() {
   try {
     entries = await invoke("downloads_list");
     state.downloadDir = await invoke("downloads_dir");
+    state.defaultDownloadDir = await invoke("downloads_default_dir");
   } catch (error) {
     toast(String(error), "err");
   }
@@ -777,6 +779,8 @@ async function renderDownloads() {
   state.total = entries.length;
   $("dl-dir").textContent = state.downloadDir;
   $("dl-dir").title = state.downloadDir;
+  // "Use default folder" only makes sense while a different folder is chosen.
+  $("btn-dl-default").hidden = sameFolder(state.downloadDir, state.defaultDownloadDir);
   $("dl-count").textContent = String(entries.length);
   const bytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
   const label = !entries.length
@@ -828,6 +832,29 @@ async function changeDownloadFolder() {
   try {
     const dir = await invoke("downloads_set_dir", { path: picked });
     toast(`Download folder: ${dir}`);
+    renderDownloads();
+  } catch (error) {
+    toast(String(error), "err");
+  }
+}
+
+/** Windows paths: two strings name the same folder if they differ only in separators,
+ *  trailing slash, case or a verbatim (`\\?\`) prefix. */
+function sameFolder(a, b) {
+  const norm = (value) =>
+    String(value)
+      .replace(/^\\\\\?\\/, "")
+      .replace(/\//g, "\\")
+      .replace(/\\+$/, "")
+      .toLowerCase();
+  return norm(a) === norm(b);
+}
+
+/** Point downloads back at the default folder. Already downloaded files stay put. */
+async function resetDownloadFolder() {
+  try {
+    const dir = await invoke("downloads_reset_dir");
+    toast(`Download folder: ${dir} · default`);
     renderDownloads();
   } catch (error) {
     toast(String(error), "err");
@@ -1264,6 +1291,7 @@ function wire() {
     else renderDownloads();
   });
 
+  $("btn-dl-default").addEventListener("click", resetDownloadFolder);
   $("btn-dl-change").addEventListener("click", changeDownloadFolder);
   $("btn-dl-open").addEventListener("click", () => {
     invoke("downloads_reveal").catch((error) => toast(String(error), "err"));

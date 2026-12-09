@@ -64,6 +64,16 @@ fn downloads_set_dir(app: AppHandle, path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn downloads_default_dir(app: AppHandle) -> String {
+    downloads::plain_default_dir(&app)
+}
+
+#[tauri::command]
+fn downloads_reset_dir(app: AppHandle) -> Result<String, String> {
+    downloads::reset_download_dir(&app)
+}
+
+#[tauri::command]
 fn downloads_delete_many(app: AppHandle, files: Vec<String>) -> downloads::Deleted {
     downloads::delete_many(&app, &files)
 }
@@ -178,6 +188,8 @@ fn main() {
             downloads_list,
             downloads_dir,
             downloads_set_dir,
+            downloads_default_dir,
+            downloads_reset_dir,
             downloads_delete_many,
             downloads_reveal
         ])
