@@ -1,0 +1,4 @@
+/target
+/src-tauri/target
+/.scratch
+/src-tauri/gen/schemas

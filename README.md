@@ -1,0 +1,145 @@
+# WallLoom
+
+Lightweight Windows desktop app to browse [Wallhaven](https://wallhaven.cc) and set the desktop
+wallpaper. Rust + Tauri 2 shell, no Node.js build step — the UI is plain HTML/CSS/JS shipped
+as-is, and every network call goes through the Rust side (rate-limited, page-cached).
+
+Repository: <https://github.com/loaf684/wall-loom>
+
+## Install
+
+Two builds are published for every release (Windows x64):
+
+- **`WallLoom_<version>_x64-setup.exe`** — NSIS installer, installs per user (no admin
+  prompt) into `%LOCALAPPDATA%\WallLoom`, adds a Start Menu entry and an uninstaller.
+  Installed copies **auto-update**: the app checks the release feed at launch and offers
+  *Install & restart* when a signed newer build exists.
+- **`WallLoom_<version>_portable_x64.zip`** — the same app as a single exe, no install
+  state. A portable copy cannot be replaced while it runs, so its update prompt opens the
+  release page instead of installing over itself.
+
+Neither build needs Node.js or a Rust toolchain; both need the WebView2 runtime (present on
+Windows 10/11).
+
+## Run from source
+
+```sh
+git clone https://github.com/loaf684/wall-loom
+cd wall-loom/src-tauri
+cargo run              # debug window
+cargo build --release  # target/release/wallloom.exe
+```
+
+First build takes a few minutes (Tauri + wry). Nothing else to install besides a Rust
+toolchain with the MSVC linker and the WebView2 runtime.
+
+Building the installer instead of the bare exe:
+
+```sh
+# from the repository root
+npx @tauri-apps/cli@2 build --bundles nsis
+```
+
+## Use
+
+- **Filters** (sidebar, collapsible groups): search text, category bits, purity, sorting/order,
+  toplist range, random seed, minimum resolution, exact resolutions, aspect ratios (**All wide**
+  / **All portrait** presets select every landscape or portrait ratio), color match, API key.
+- **Favorites**: the heart on a tile (or in the detail panel) stores that wallpaper locally,
+  metadata included; **Favorites** in the top bar browses them without a network request.
+  Wallhaven's API is read-only for favourites, so this list is device-local.
+- **Sorting**: date added, **hot**, relevance, random, views, favorites, toplist (with range).
+- **Apply**: pick a thumbnail → `Set wallpaper`, or hover the card. The apply style
+  (Fill/Fit/Stretch/Center/Tile/Span) is in the toolbar and in the detail panel.
+- Files are downloaded once into `%LOCALAPPDATA%\com.wallloom.app\wallpapers`;
+  `Save to Pictures` copies the full-resolution file to `Pictures\Wallhaven`.
+- Filters, style, panel state and API key persist locally (`localStorage`).
+- **Updates** (sidebar footer): shows the running version and whether this copy is
+  `installed` or `portable`, checks the release feed at launch, and offers
+  *Install & restart* when a signed newer build exists. The check is silent and never blocks
+  the app when the network is down.
+- Keyboard: `/` or `Ctrl+K` focuses search, `↑`/`↓` move through wallpapers in the detail
+  panel, `Esc` closes it, and focus returns to the thumbnail you opened it from.
+
+**API key**: 32-character key from `https://wallhaven.cc/settings/account`. Paste it into the
+API key field in the sidebar — it is remembered on that device. Without a key Wallhaven
+returns SFW results only and applies a stricter rate limit; the app keeps a 1.4 s gap between
+calls and caches pages in memory to stay under 45 req/min.
+
+`ui/config.js` ships with an empty `defaultApiKey` so a fresh copy never carries someone
+else's key. Put your own key there if you want it prefilled on first run — it is tracked by
+this repository, so keep that to your own clone and never commit a real one. A key that has
+ever reached a public remote should be rotated at
+<https://wallhaven.cc/settings/account>.
+
+## Design system
+
+Visual direction was derived with the `ui-ux-pro-max` skill (run from a checkout of that
+skill, not from this repository), querying for a dense desktop utility dashboard:
+
+```
+"dense desktop utility dashboard dark interface" --design-system --variance 2 --motion 2 --density 8
+```
+
+Resolved pattern **App Shell (Sidebar + Filterable Data + Detail Panel)** and style
+**Minimalism & Swiss Style**: dark neutral palette with a single green accent, Fira Code
+headings/badges over Fira Sans body (latin subsets bundled in `ui/fonts`, OFL-licensed),
+minimal radii/shadows, motion tokens (150/220/320 ms, exits shorter than entrances),
+`prefers-reduced-motion` support, 2 px focus rings on every control, and measured contrast
+(see the header of `ui/styles.css` for the ratios).
+
+## Icon
+
+The app icon is the WallLoom mark: a W cut out of a green-to-teal woven tile. Sources live in
+`src-tauri/icons` (`icon.png` 1024 px master, `32x32.png`, `128x128.png`, `128x128@2x.png`,
+multi-resolution `icon.ico` with 16–256 px). The in-app top-bar logo is the same geometry as
+inline SVG in `ui/index.html`.
+
+## Layout
+
+```
+src-tauri/src/api.rs        Wallhaven client: filter validation, query building, LRU page cache, throttle
+src-tauri/src/wallpaper.rs  download + registry style (WallpaperStyle/TileWallpaper) + SystemParametersInfoW
+src-tauri/src/main.rs       Tauri commands: search, apply_wallpaper, save_wallpaper, open_url, app_version, build_kind
+src-tauri/capabilities/     window permissions (core defaults + updater:default)
+src-tauri/icons/            app icon set (PNG + ICO)
+ui/                         index.html, styles.css, app.js, config.js (no bundler)
+ui/fonts/                   Fira Sans / Fira Code latin subsets + SIL OFL licenses
+```
+
+`cargo test` covers the filter→query mapping, purity/API-key gating and the style registry
+values.
+
+## Releasing
+
+Updates are signature-verified, so a release is only installable by the app if it was signed
+with the private key that matches `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
+That keypair cannot be replaced later without breaking updates for installed copies — keep
+`%USERPROFILE%\.tauri\wallloom.key` safe (and never commit it; it is not in this repository).
+
+```sh
+# 1. bump the version in src-tauri/tauri.conf.json and src-tauri/Cargo.toml
+# 2. build the installer, signed
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/wallloom.key)"   # or the key file path
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+npx @tauri-apps/cli@2 build --bundles nsis
+# 3. zip the bare exe for the portable build
+cd src-tauri/target/release && zip WallLoom_0.1.0_portable_x64.zip wallloom.exe
+```
+
+Release assets (all four are needed — the updater reads `latest.json` from
+`releases/latest/download`):
+
+| Asset | Purpose |
+|---|---|
+| `WallLoom_<version>_x64-setup.exe` | installer; also the artifact the updater downloads |
+| `WallLoom_<version>_x64-setup.exe.sig` | its minisign signature, copied verbatim into `latest.json` |
+| `WallLoom_<version>_portable_x64.zip` | portable build, manual updates |
+| `latest.json` | `version` + `platforms["windows-x86_64"].{signature,url}`; visible versions must be higher than the running one |
+
+## Notes
+
+- `hot` is an undocumented sorting value that the endpoint honours distinctly from toplist;
+  if a deployment ignores it, results fall back to date added.
+- Only `w.wallhaven.cc` / `th.wallhaven.cc` downloads and `wallhaven.cc` links are allowed.
+- Linux/macOS builds compile; setting the wallpaper returns "only supported on Windows".

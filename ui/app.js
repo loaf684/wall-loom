@@ -1,0 +1,1135 @@
+"use strict";
+
+const { invoke } = window.__TAURI__.core;
+
+const RESOLUTIONS = [
+  "1280x720",
+  "1366x768",
+  "1600x900",
+  "1920x1080",
+  "1920x1200",
+  "2560x1440",
+  "3440x1440",
+  "3840x2160",
+];
+
+// Ratio presets: every landscape and every portrait ratio Wallhaven accepts.
+const RATIO_GROUPS = {
+  wide: ["16x9", "16x10", "21x9", "32x9", "4x3", "5x4"],
+  portrait: ["9x16", "10x16", "9x21", "9x32", "3x4", "4x5"],
+};
+
+const SQUARE_RATIOS = ["1x1"];
+
+const RATIOS = [...RATIO_GROUPS.wide, ...SQUARE_RATIOS, ...RATIO_GROUPS.portrait];
+
+const SWATCHES = [
+  "#000000",
+  "#ffffff",
+  "#94a3b8",
+  "#ef4444",
+  "#f59e0b",
+  "#22c55e",
+  "#06b6d4",
+  "#3b82f6",
+  "#a855f7",
+  "#ec4899",
+];
+
+const KEYS = {
+  filters: "wall.filters.v1",
+  style: "wall.style.v1",
+  key: "wall.apikey.v1",
+  groups: "wall.groups.v1",
+  favorites: "wall.favorites.v1",
+};
+
+const CATEGORY_IDS = ["cat-general", "cat-anime", "cat-people"];
+const PURITY_IDS = ["pur-sfw", "pur-sketchy", "pur-nsfw"];
+const GROUPS = [
+  "grp-category",
+  "grp-purity",
+  "grp-sort",
+  "grp-min",
+  "grp-exact",
+  "grp-ratio",
+  "grp-color",
+  "grp-key",
+];
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  items: [],
+  page: 0,
+  lastPage: 1,
+  total: 0,
+  generation: 0,
+  running: 0,
+  selected: { resolutions: new Set(), ratios: new Set(), colors: new Set() },
+  view: "search",
+  favorites: new Map(),
+  modalIndex: -1,
+  modalOpener: null,
+  closeTimer: 0,
+};
+
+/* ---------------- helpers ---------------- */
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function button(label, className) {
+  const node = el("button", className, label);
+  node.type = "button";
+  return node;
+}
+
+function icon(name, extra = "") {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", `icon ${extra}`.trim());
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(SVG_NS, "use");
+  use.setAttribute("href", `#${name}`);
+  svg.append(use);
+  return svg;
+}
+
+function reducedMotion() {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** Short form for tile stats: 942 -> "942", 1234 -> "1.2k", 1234567 -> "1.2M". */
+function compactCount(n) {
+  if (n < 1000) return String(n);
+  const [v, suffix] = n < 1e6 ? [n / 1e3, "k"] : [n / 1e6, "M"];
+  return `${v < 10 ? v.toFixed(1).replace(/\.0$/, "") : Math.round(v)}${suffix}`;
+}
+
+/** Announce to screen readers without moving focus (WCAG 4.1.3). */
+function announce(message) {
+  $("live").textContent = message;
+}
+
+/**
+ * Success/info toasts auto-dismiss inside the 3-5s band; errors stay until dismissed,
+ * because a picker that loses its API-key error keeps failing silently. `sticky` keeps an
+ * interactive toast (update prompts) on screen until the user acts on it.
+ */
+function toast(message, kind = "ok", options = {}) {
+  const node = el("div", `toast toast-${kind}`);
+  const text = el("span", "toast-text", message);
+  const close = button("", "btn btn-icon btn-ghost toast-close");
+  close.setAttribute("aria-label", "Dismiss message");
+  close.append(icon("i-x", "icon-sm"));
+  close.addEventListener("click", () => node.remove());
+  const handle = { node, text, close, action: null };
+  node.append(icon(kind === "err" ? "i-alert" : "i-check"), text);
+  if (options.action) {
+    const action = button(options.action.label, "btn btn-sm toast-action");
+    action.addEventListener("click", () => options.action.run(handle));
+    handle.action = action;
+    node.append(action);
+  }
+  node.append(close);
+  $("toasts").append(node);
+  if (kind !== "err" && !options.sticky) setTimeout(() => node.remove(), 4200);
+  return handle;
+}
+
+/* ---------------- updates ---------------- */
+
+const RELEASES_URL = "https://github.com/loaf684/wall-loom/releases/latest";
+
+const updater = { checking: false, installed: false, pending: null, loud: false };
+
+async function initUpdater() {
+  try {
+    $("app-version").textContent = await invoke("app_version");
+  } catch {
+    $("app-version").textContent = "unknown";
+  }
+  try {
+    updater.installed = (await invoke("build_kind")) === "installed";
+  } catch {
+    updater.installed = false;
+  }
+  $("build-kind").textContent = updater.installed ? "installed" : "portable";
+  $("btn-update").title = updater.installed
+    ? "Updates install over this copy and restart the app"
+    : "Portable build — updates open the release page";
+  // Quiet launch check: the app must stay usable when the network or the release feed is down.
+  setTimeout(() => checkForUpdate({ quiet: true }), 2500);
+}
+
+async function checkForUpdate({ quiet = false } = {}) {
+  const label = $("update-label");
+  const idle = updater.pending ? `Update to ${updater.pending.version}` : "Check for updates";
+  // A click while the launch check is in flight must still get an answer out of it.
+  updater.loud = updater.loud || !quiet;
+  if (!quiet) label.textContent = "Checking…";
+  if (updater.checking) return;
+  updater.checking = true;
+  try {
+    const meta = await invoke("plugin:updater|check", { timeout: 20000 });
+    if (!meta) {
+      updater.pending = null;
+      label.textContent = "Check for updates";
+      if (updater.loud) toast(`WallLoom ${$("app-version").textContent} is up to date`);
+      return;
+    }
+    updater.pending = meta;
+    label.textContent = `Update to ${meta.version}`;
+    announce(`WallLoom ${meta.version} is available`);
+    const note = String(meta.body || "").trim().split("\n")[0];
+    toast(
+      note ? `WallLoom ${meta.version} is available — ${note}` : `WallLoom ${meta.version} is available`,
+      "ok",
+      {
+        sticky: true,
+        action: { label: updater.installed ? "Install & restart" : "Download", run: installUpdate },
+      }
+    );
+  } catch (error) {
+    label.textContent = idle;
+    if (updater.loud) toast(String(error), "err");
+  } finally {
+    updater.checking = false;
+    updater.loud = false;
+  }
+}
+
+/**
+ * Installed copies hand the downloaded bundle to the NSIS installer, which replaces the
+ * files and restarts the app; portable copies cannot be replaced in place, so they open
+ * the release page instead of installing a second copy on the machine.
+ */
+function installUpdate(handle) {
+  const meta = updater.pending;
+  if (!meta) return;
+  if (!updater.installed) {
+    handle.node.remove();
+    invoke("open_url", { url: RELEASES_URL }).catch((error) => toast(String(error), "err"));
+    return;
+  }
+  const { action } = handle;
+  action.disabled = true;
+  action.hidden = true;
+  handle.text.textContent = `Downloading WallLoom ${meta.version}…`;
+  let received = 0;
+  let total = 0;
+  const channel = new window.__TAURI__.core.Channel();
+  channel.onmessage = ({ event, data }) => {
+    if (event === "Started") {
+      total = data.contentLength || 0;
+    } else if (event === "Progress") {
+      received += data.chunkLength;
+      if (total) {
+        const percent = Math.round((received / total) * 100);
+        handle.text.textContent = `Downloading WallLoom ${meta.version} — ${percent}%`;
+      }
+    } else if (event === "Finished") {
+      handle.text.textContent = `Installing WallLoom ${meta.version} — the app restarts by itself`;
+    }
+  };
+  invoke("plugin:updater|download_and_install", {
+    rid: meta.rid,
+    onEvent: channel,
+    restartAfterInstall: true,
+  }).catch((error) => {
+    handle.node.classList.add("toast-err");
+    handle.text.textContent = `Could not update to ${meta.version}`;
+    toast(String(error), "err");
+  });
+}
+
+function formatBytes(bytes) {
+  if (!bytes) return "—";
+  const mb = bytes / 1048576;
+  return mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(1)} MB`;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const box = el("textarea");
+    box.value = text;
+    document.body.append(box);
+    box.select();
+    const ok = document.execCommand("copy");
+    box.remove();
+    return ok;
+  }
+}
+
+/** Disable a button for the duration of a request and expose busy state (2.5.x / 4.1.3). */
+function setButtonBusy(node, busy, label) {
+  if (!node) return;
+  node.disabled = busy;
+  node.setAttribute("aria-busy", String(busy));
+  const text = node.querySelector("span");
+  if (text && label) text.textContent = busy ? label.busy : label.idle;
+}
+
+/* ---------------- filter state ---------------- */
+
+function bits(ids) {
+  return ids.map((id) => ($(id).checked ? "1" : "0")).join("");
+}
+
+function readFilters() {
+  const choice = $("atleast").value;
+  const atleast = choice === "custom" ? $("atleast-custom").value.trim() : choice;
+  const colors = [...state.selected.colors].map((hex) => hex.replace("#", ""));
+  if ($("color-on").checked) {
+    const picked = $("color").value.replace("#", "");
+    if (!colors.includes(picked)) colors.unshift(picked);
+  }
+  return {
+    query: $("q").value.trim(),
+    categories: bits(CATEGORY_IDS),
+    purity: bits(PURITY_IDS),
+    sorting: $("sorting").value,
+    order: $("order").value,
+    topRange: $("toprange").value,
+    atleast,
+    resolutions: [...state.selected.resolutions],
+    ratios: [...state.selected.ratios],
+    colors,
+    seed: $("seed").value.trim(),
+    apikey: $("apikey").value.trim(),
+  };
+}
+
+function describe(filters) {
+  const parts = [];
+  if (filters.query) parts.push(`“${filters.query}”`);
+  if (filters.categories !== "111") {
+    const names = ["general", "anime", "people"].filter((_, i) => filters.categories[i] === "1");
+    parts.push(names.join("/"));
+  }
+  if (filters.purity !== "100") parts.push(`purity ${filters.purity}`);
+  if (filters.sorting !== "date_added" || filters.order !== "desc") {
+    parts.push(`${filters.sorting} ${filters.order}`);
+  }
+  if (filters.sorting === "toplist") parts.push(filters.topRange);
+  if (filters.atleast) parts.push(`≥ ${filters.atleast}`);
+  if (filters.resolutions.length) parts.push(filters.resolutions.join(" / "));
+  if (filters.ratios.length) {
+    const wide = RATIO_GROUPS.wide;
+    const portrait = RATIO_GROUPS.portrait;
+    const wideAll = wide.every((value) => filters.ratios.includes(value));
+    const portraitAll = portrait.every((value) => filters.ratios.includes(value));
+    if (wideAll && portraitAll && filters.ratios.length === wide.length + portrait.length) {
+      parts.push("wide + portrait");
+    } else if (wideAll && filters.ratios.length === wide.length) {
+      parts.push("wide");
+    } else if (portraitAll && filters.ratios.length === portrait.length) {
+      parts.push("portrait");
+    } else {
+      parts.push(filters.ratios.join(" / "));
+    }
+  }
+  if (filters.colors.length) parts.push(filters.colors.map((c) => `#${c}`).join(" "));
+  if (filters.seed) parts.push(`seed ${filters.seed}`);
+  return parts.join(" · ");
+}
+
+/* ---------------- rendering ---------------- */
+
+function resetGrid() {
+  const grid = $("grid");
+  grid.replaceChildren();
+  $("empty").hidden = true;
+  $("loadmore").hidden = true;
+  for (let i = 0; i < 12; i += 1) {
+    const skeleton = el("article", "card skeleton");
+    skeleton.setAttribute("aria-hidden", "true");
+    grid.append(skeleton);
+  }
+}
+
+function cardFor(wallpaper, index, position) {
+  const card = el("article", "card");
+  card.dataset.purity = wallpaper.purity;
+  card.tabIndex = 0;
+  card.style.setProperty("--stagger", String(position));
+
+  const img = el("img");
+  img.loading = "lazy";
+  img.decoding = "async";
+  img.alt = `${wallpaper.category} wallpaper ${wallpaper.id}, ${wallpaper.resolution}, ${wallpaper.purity}`;
+  img.src = wallpaper.thumbs.large;
+  img.addEventListener(
+    "error",
+    () => {
+      img.src = wallpaper.thumbs.small;
+    },
+    { once: true }
+  );
+
+  // Wallhaven's own favorite count for this wallpaper (not the local Favorites list).
+  const favStat = el("span", "badge badge-fav");
+  favStat.append(icon("i-heart", "badge-heart"), el("span", null, compactCount(wallpaper.favorites)));
+  const favStatLabel = `${wallpaper.favorites.toLocaleString()} favorites on Wallhaven`;
+  favStat.setAttribute("role", "img");
+  favStat.setAttribute("aria-label", favStatLabel);
+  favStat.title = favStatLabel;
+
+  // Purity rides the card border (see .card[data-purity]); the tile shows favorites + resolution.
+  const badges = el("div", "badges");
+  badges.append(favStat, el("span", "badge", wallpaper.resolution));
+
+  const overlay = el("div", "overlay");
+  const applyBtn = button("", "btn btn-primary btn-sm");
+  applyBtn.append(icon("i-check", "icon-sm"), el("span", null, "Set wallpaper"));
+  const saveBtn = button("", "btn btn-icon btn-sm");
+  saveBtn.setAttribute("aria-label", "Save wallpaper to Pictures");
+  saveBtn.title = "Save to Pictures";
+  saveBtn.append(icon("i-download", "icon-sm"));
+  const infoBtn = button("", "btn btn-icon btn-sm btn-ghost");
+  infoBtn.setAttribute("aria-label", "Wallpaper details");
+  infoBtn.title = "Details";
+  infoBtn.append(icon("i-info", "icon-sm"));
+  overlay.append(applyBtn, saveBtn, infoBtn);
+
+  const favBtn = button("", "btn btn-icon fav-btn");
+  favBtn.dataset.favId = wallpaper.id;
+  favBtn.append(icon("i-heart", "icon-sm"));
+  favBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    toggleFavorite(wallpaper);
+  });
+
+  card.append(img, badges, favBtn, overlay);
+  card.addEventListener("click", () => openModal(index));
+  card.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openModal(index);
+    }
+  });
+  applyBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    applyWallpaper(wallpaper, applyBtn);
+  });
+  saveBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    saveWallpaper(wallpaper, saveBtn);
+  });
+  infoBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    openModal(index);
+  });
+  return card;
+}
+
+function appendItems(wallpapers) {
+  const grid = $("grid");
+  if (state.items.length === 0) grid.replaceChildren();
+  const known = new Set(state.items.map((item) => item.id));
+  let position = 0;
+  for (const wallpaper of wallpapers) {
+    if (known.has(wallpaper.id)) continue;
+    known.add(wallpaper.id);
+    grid.append(cardFor(wallpaper, state.items.length, position));
+    position += 1;
+    state.items.push(wallpaper);
+  }
+  $("empty").hidden = state.items.length > 0;
+  syncFavoritesUi();
+}
+
+function renderStatus(filters) {
+  $("summary").textContent =
+    state.total > 0
+      ? `${state.total.toLocaleString()} wallpapers · page ${state.page} of ${state.lastPage}`
+      : "No results";
+  $("filter-note").textContent = describe(filters);
+  $("loadmore").hidden = state.page >= state.lastPage || state.items.length === 0;
+}
+
+function setBusy(busy) {
+  setButtonBusy($("btn-more"), busy, { idle: "Load more", busy: "Loading…" });
+  $("grid").setAttribute("aria-busy", String(busy));
+}
+
+/** Empty state with a recovery action, not a dead end (empty-states / error-clarity). */
+function showEmpty(kind, message) {
+  const favorites = kind === "favorites";
+  const isError = kind === "error";
+  $("empty").hidden = false;
+  $("empty-text").textContent = message;
+  $("empty-hint").textContent = favorites
+    ? "Use the heart on any wallpaper to keep it here."
+    : isError
+      ? "Check your connection (and the API key if you are using Sketchy/NSFW), then retry."
+      : "Try removing a filter — or reset them and browse everything.";
+  $("btn-empty-reset").hidden = favorites;
+  $("btn-empty-retry").hidden = favorites;
+  $("btn-empty-browse").hidden = !favorites;
+  $("btn-empty-reset").className = isError ? "btn" : "btn btn-primary";
+  $("btn-empty-retry").className = isError ? "btn btn-primary" : "btn";
+}
+
+/* ---------------- favorites (local: the API cannot store favourites) ---------------- */
+
+function loadFavorites() {
+  let saved = [];
+  try {
+    saved = JSON.parse(localStorage.getItem(KEYS.favorites) || "[]");
+  } catch {
+    saved = [];
+  }
+  if (Array.isArray(saved)) {
+    for (const item of saved) if (item && item.id) state.favorites.set(item.id, item);
+  }
+  syncFavoritesUi();
+}
+
+function saveFavorites() {
+  try {
+    localStorage.setItem(KEYS.favorites, JSON.stringify([...state.favorites.values()]));
+  } catch {
+    toast("Could not store favorites — local storage is full", "err");
+  }
+  syncFavoritesUi();
+}
+
+/** Mirror the favorite state into every heart button and the top-bar count. */
+function syncFavoritesUi() {
+  const count = state.favorites.size;
+  $("fav-count").textContent = String(count);
+  $("btn-favorites").setAttribute("aria-label", `Favorites (${count})`);
+  for (const node of document.querySelectorAll("[data-fav-id]")) {
+    const on = state.favorites.has(node.dataset.favId);
+    node.setAttribute("aria-pressed", String(on));
+    node.setAttribute("aria-label", on ? "Remove from favorites" : "Add to favorites");
+    node.title = on ? "Remove from favorites" : "Add to favorites";
+  }
+}
+
+function toggleFavorite(wallpaper) {
+  const had = state.favorites.has(wallpaper.id);
+  if (had) state.favorites.delete(wallpaper.id);
+  else state.favorites.set(wallpaper.id, { ...wallpaper, savedAt: Date.now() });
+  saveFavorites();
+  toast(had ? "Removed from favorites" : "Added to favorites");
+  if (state.view === "favorites") {
+    closeModal({ restoreFocus: false });
+    renderFavorites();
+  }
+}
+
+function renderFavorites() {
+  state.view = "favorites";
+  $("btn-favorites").setAttribute("aria-pressed", "true");
+  state.items = [...state.favorites.values()].sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+  state.page = 1;
+  state.lastPage = 1;
+  state.total = state.items.length;
+  $("grid").replaceChildren();
+  $("loadmore").hidden = true;
+  $("empty").hidden = true;
+  state.items.forEach((wallpaper, index) => {
+    $("grid").append(cardFor(wallpaper, index, index % 9));
+  });
+  $("filter-note").textContent = "";
+  const label = !state.items.length
+    ? "No favorites yet"
+    : state.items.length === 1
+      ? "1 favorite · saved on this device"
+      : `${state.items.length} favorites · saved on this device`;
+  $("summary").textContent = label;
+  syncFavoritesUi();
+  if (!state.items.length) showEmpty("favorites", "No favorites yet.");
+  announce(label);
+}
+
+function exitFavorites() {
+  if (state.view !== "favorites") return;
+  run({ reset: true });
+}
+
+/* ---------------- search ---------------- */
+
+async function run({ reset = false } = {}) {
+  if (state.view === "favorites") {
+    if (!reset) return;
+    // Any search leaves the favorites list.
+    state.view = "search";
+    $("btn-favorites").setAttribute("aria-pressed", "false");
+  }
+  if (!reset && (state.running > 0 || state.page >= state.lastPage)) return;
+  const generation = reset ? (state.generation += 1) : state.generation;
+  const filters = readFilters();
+  // Describe and store the requested filters before the round trip; a slow or failing
+  // request must not leave the previous query's description or state on screen.
+  syncFilterFeedback();
+
+  if (reset) {
+    state.page = 0;
+    state.lastPage = 1;
+    state.total = 0;
+    state.items = [];
+    closeModal({ restoreFocus: false });
+    resetGrid();
+  }
+
+  state.running += 1;
+  setBusy(true);
+  try {
+    const result = await invoke("search", { filters, page: state.page + 1 });
+    if (generation !== state.generation) return;
+    state.page = result.page;
+    state.lastPage = result.last_page;
+    state.total = result.total;
+    if (filters.sorting === "random" && result.seed) $("seed").value = result.seed;
+    appendItems(result.items);
+    renderStatus({ ...filters, seed: $("seed").value.trim() });
+    persist();
+    if (reset) {
+      announce(
+        state.total > 0
+          ? `${state.total} wallpapers match. Page ${state.page} of ${state.lastPage}.`
+          : "No wallpapers match the current filters."
+      );
+    }
+  } catch (error) {
+    if (generation !== state.generation) return;
+    const message = String(error);
+    toast(message, "err");
+    announce(message);
+    if (reset) {
+      $("grid").replaceChildren();
+      $("summary").textContent = "Search failed";
+      $("filter-note").textContent = "";
+      $("loadmore").hidden = true;
+      showEmpty("error", message);
+    }
+  } finally {
+    state.running -= 1;
+    if (generation === state.generation) setBusy(false);
+  }
+}
+
+let debounceTimer = 0;
+function scheduleSearch(delay = 360) {
+  clearTimeout(debounceTimer);
+  syncFilterFeedback();
+  debounceTimer = setTimeout(() => run({ reset: true }), delay);
+}
+
+/** Show and store the requested filters immediately, before any request is spent. */
+function syncFilterFeedback() {
+  $("filter-note").textContent = describe(readFilters());
+  persist();
+}
+
+/* ---------------- wallpaper actions ---------------- */
+
+async function applyWallpaper(wallpaper, trigger) {
+  const style = $("style").value;
+  setButtonBusy(trigger, true, { idle: "Set wallpaper", busy: "Setting…" });
+  $("m-status").textContent = "Downloading…";
+  try {
+    const path = await invoke("apply_wallpaper", { url: wallpaper.path, id: wallpaper.id, style });
+    const label = `${wallpaper.resolution} · ${style}`;
+    toast(`Wallpaper applied · ${label}`);
+    announce(`Wallpaper applied, ${label}`);
+    $("m-status").textContent = `Applied ${label}`;
+    return path;
+  } catch (error) {
+    toast(String(error), "err");
+    announce(String(error));
+    $("m-status").textContent = String(error);
+    return null;
+  } finally {
+    setButtonBusy(trigger, false, { idle: "Set wallpaper", busy: "Setting…" });
+  }
+}
+
+async function saveWallpaper(wallpaper, trigger) {
+  setButtonBusy(trigger, true, { idle: "Save to Pictures", busy: "Saving…" });
+  $("m-status").textContent = "Saving…";
+  try {
+    const path = await invoke("save_wallpaper", { url: wallpaper.path, id: wallpaper.id });
+    toast(`Saved to ${path}`);
+    $("m-status").textContent = path;
+  } catch (error) {
+    toast(String(error), "err");
+    $("m-status").textContent = String(error);
+  } finally {
+    setButtonBusy(trigger, false, { idle: "Save to Pictures", busy: "Saving…" });
+  }
+}
+
+/* ---------------- modal ---------------- */
+
+function openModal(index) {
+  const wallpaper = state.items[index];
+  if (!wallpaper) return;
+  const modal = $("modal");
+  if (state.closeTimer) {
+    clearTimeout(state.closeTimer);
+    state.closeTimer = 0;
+  }
+  if (modal.hidden) state.modalOpener = document.activeElement;
+  state.modalIndex = index;
+  modal.hidden = false;
+  modal.classList.remove("is-closing");
+  for (const node of document.querySelectorAll(".topbar, .shell, .skip-link")) node.inert = true;
+
+  $("m-img").src = wallpaper.thumbs.original;
+  $("m-img").alt = `${wallpaper.category} wallpaper ${wallpaper.id}, ${wallpaper.resolution}`;
+  $("m-title").textContent = `Wallhaven · ${wallpaper.id}`;
+  $("m-resolution").textContent = wallpaper.resolution;
+  $("m-ratio").textContent = wallpaper.ratio;
+  $("m-file").textContent = wallpaper.file_type.replace("image/", "").toUpperCase();
+  $("m-size").textContent = formatBytes(wallpaper.file_size);
+  $("m-category").textContent = wallpaper.category;
+  $("m-purity").textContent = wallpaper.purity;
+  $("m-views").textContent = wallpaper.views.toLocaleString();
+  $("m-favorites").textContent = wallpaper.favorites.toLocaleString();
+  $("m-created").textContent = wallpaper.created_at;
+  $("m-status").textContent = "";
+
+  // Point the detail heart at this wallpaper; syncFavoritesUi paints its state.
+  $("m-fav").dataset.favId = wallpaper.id;
+  syncFavoritesUi();
+
+  const palette = $("m-colors");
+  palette.replaceChildren();
+  for (const color of wallpaper.colors || []) {
+    const swatch = el("button", "swatch");
+    swatch.type = "button";
+    swatch.style.background = color;
+    swatch.title = `Filter by ${color}`;
+    swatch.setAttribute("aria-label", `Filter by color ${color}`);
+    swatch.addEventListener("click", () => {
+      $("color").value = color;
+      $("color-on").checked = true;
+      closeModal();
+      run({ reset: true });
+    });
+    palette.append(swatch);
+  }
+
+  $("m-prev").disabled = index === 0;
+  $("m-next").disabled = index >= state.items.length - 1;
+  // Focus moves into the dialog on open (WAI-ARIA APG dialog pattern); the background is
+  // inert, so Tab stays inside until it closes.
+  $("m-apply").focus();
+}
+
+function closeModal({ restoreFocus = true } = {}) {
+  const modal = $("modal");
+  if (modal.hidden || state.closeTimer) return;
+  const finish = () => {
+    state.closeTimer = 0;
+    modal.hidden = true;
+    modal.classList.remove("is-closing");
+    for (const node of document.querySelectorAll(".topbar, .shell, .skip-link")) node.inert = false;
+    $("m-img").removeAttribute("src");
+    state.modalIndex = -1;
+    if (restoreFocus && state.modalOpener && state.modalOpener.isConnected) {
+      state.modalOpener.focus();
+    }
+    state.modalOpener = null;
+  };
+  if (reducedMotion()) {
+    finish();
+    return;
+  }
+  // Timer, not animationend: the state machine must not depend on an animation event.
+  modal.classList.add("is-closing");
+  state.closeTimer = setTimeout(finish, 200);
+}
+
+function stepModal(delta) {
+  if (state.modalIndex < 0) return;
+  const next = state.modalIndex + delta;
+  if (next < 0) return;
+  if (next >= state.items.length) {
+    if (state.page < state.lastPage) run();
+    return;
+  }
+  openModal(next);
+}
+
+/* ---------------- persistence ---------------- */
+
+function persist() {
+  const data = readFilters();
+  data.atleastCustom = $("atleast-custom").value.trim();
+  data.useColor = $("color-on").checked;
+  data.color = $("color").value;
+  localStorage.setItem(KEYS.filters, JSON.stringify(data));
+  localStorage.setItem(KEYS.style, $("style").value);
+  localStorage.setItem(KEYS.key, $("apikey").value.trim());
+  const open = {};
+  for (const id of GROUPS) open[id] = $(id).open;
+  localStorage.setItem(KEYS.groups, JSON.stringify(open));
+}
+
+function restore() {
+  const storedKey = localStorage.getItem(KEYS.key);
+  $("apikey").value =
+    storedKey === null ? window.WALL_CONFIG?.defaultApiKey || "" : storedKey;
+
+  const style = localStorage.getItem(KEYS.style) || "fill";
+  $("style").value = style;
+  $("m-style").value = style;
+
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(KEYS.filters) || "{}");
+  } catch {
+    saved = {};
+  }
+  $("q").value = saved.query || "";
+  CATEGORY_IDS.forEach((id, i) => {
+    $(id).checked = (saved.categories || "111")[i] !== "0";
+  });
+  PURITY_IDS.forEach((id, i) => {
+    $(id).checked = (saved.purity || "100")[i] === "1";
+  });
+  $("sorting").value = saved.sorting || "date_added";
+  $("order").value = saved.order || "desc";
+  $("toprange").value = saved.topRange || "1w";
+  $("atleast").value = saved.atleast || "";
+  $("atleast-custom").value = saved.atleastCustom || "";
+  $("color").value = saved.color || "#3b82f6";
+  $("color-on").checked = Boolean(saved.useColor);
+  $("seed").value = saved.seed || "";
+  for (const value of saved.resolutions || []) state.selected.resolutions.add(value);
+  for (const value of saved.ratios || []) state.selected.ratios.add(value);
+  for (const value of saved.colors || []) state.selected.colors.add(`#${value.replace("#", "")}`);
+
+  try {
+    const open = JSON.parse(localStorage.getItem(KEYS.groups) || "null");
+    if (open) for (const id of GROUPS) $(id).open = Boolean(open[id]);
+  } catch {
+    /* keep the defaults from the markup */
+  }
+}
+
+/* ---------------- filter widgets ---------------- */
+
+function chipGroup(container, values, set) {
+  container.replaceChildren();
+  for (const value of values) {
+    const chip = el("button", "chip", value);
+    chip.type = "button";
+    chip.dataset.value = value;
+    chip.setAttribute("aria-pressed", String(set.has(value)));
+    chip.addEventListener("click", () => {
+      const on = set.has(value) ? (set.delete(value), false) : (set.add(value), true);
+      chip.setAttribute("aria-pressed", String(on));
+      scheduleSearch();
+    });
+    container.append(chip);
+  }
+}
+
+function ratioGroup(container) {
+  container.replaceChildren();
+  for (const value of RATIOS) {
+    const chip = el("button", "chip", value);
+    chip.type = "button";
+    chip.dataset.value = value;
+    chip.setAttribute("aria-pressed", String(state.selected.ratios.has(value)));
+    chip.addEventListener("click", () => {
+      if (state.selected.ratios.has(value)) state.selected.ratios.delete(value);
+      else state.selected.ratios.add(value);
+      syncRatioState();
+      scheduleSearch();
+    });
+    container.append(chip);
+  }
+}
+
+/** A preset selects its whole group, or clears it when the group is already complete. */
+function toggleRatioGroup(name) {
+  const values = RATIO_GROUPS[name];
+  const all = values.every((value) => state.selected.ratios.has(value));
+  for (const value of values) {
+    if (all) state.selected.ratios.delete(value);
+    else state.selected.ratios.add(value);
+  }
+  syncRatioState();
+  scheduleSearch();
+}
+
+function syncRatioState() {
+  for (const chip of $("ratio-chips").querySelectorAll(".chip")) {
+    chip.setAttribute("aria-pressed", String(state.selected.ratios.has(chip.dataset.value)));
+  }
+  for (const [name, values] of Object.entries(RATIO_GROUPS)) {
+    const preset = $(`btn-ratio-${name}`);
+    const selected = values.filter((value) => state.selected.ratios.has(value)).length;
+    preset.setAttribute("aria-pressed", String(selected > 0 && selected === values.length));
+    preset.dataset.partial = String(selected > 0 && selected < values.length);
+  }
+}
+
+function swatchGroup(container) {
+  container.replaceChildren();
+  for (const color of SWATCHES) {
+    const swatch = el("button", "swatch");
+    swatch.type = "button";
+    swatch.style.background = color;
+    swatch.title = color;
+    swatch.setAttribute("aria-label", `Filter by color ${color}`);
+    swatch.setAttribute("aria-pressed", String(state.selected.colors.has(color)));
+    swatch.addEventListener("click", () => {
+      const on = state.selected.colors.has(color)
+        ? (state.selected.colors.delete(color), false)
+        : (state.selected.colors.add(color), true);
+      swatch.setAttribute("aria-pressed", String(on));
+      scheduleSearch();
+    });
+    container.append(swatch);
+  }
+}
+
+function syncSortingFields() {
+  const sorting = $("sorting").value;
+  $("toprange-field").hidden = sorting !== "toplist";
+  $("seed-field").hidden = sorting !== "random";
+}
+
+function syncPurity() {
+  const valid = $("apikey").value.trim().length === 32;
+  for (const id of ["pur-sketchy", "pur-nsfw"]) {
+    $(id).disabled = !valid;
+    if (!valid && $(id).checked) $(id).checked = false;
+  }
+  $("purity-hint").textContent = valid
+    ? "Sketchy and NSFW are unlocked with your API key."
+    : "Add a 32-character API key to unlock Sketchy and NSFW.";
+}
+
+function syncCustomResolution() {
+  $("atleast-custom").hidden = $("atleast").value !== "custom";
+}
+
+function resetFilters() {
+  CATEGORY_IDS.forEach((id) => ($(id).checked = true));
+  PURITY_IDS.forEach((id, i) => ($(id).checked = i === 0));
+  $("sorting").value = "date_added";
+  $("order").value = "desc";
+  $("toprange").value = "1w";
+  $("atleast").value = "";
+  $("atleast-custom").value = "";
+  $("q").value = "";
+  $("seed").value = "";
+  $("color-on").checked = false;
+  state.selected.resolutions.clear();
+  state.selected.ratios.clear();
+  state.selected.colors.clear();
+  chipGroup($("resolution-chips"), RESOLUTIONS, state.selected.resolutions);
+  ratioGroup($("ratio-chips"));
+  syncRatioState();
+  swatchGroup($("color-chips"));
+  syncSortingFields();
+  syncCustomResolution();
+  run({ reset: true });
+}
+
+/* ---------------- wiring ---------------- */
+
+function wire() {
+  $("search-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    run({ reset: true });
+  });
+
+  $("btn-more").addEventListener("click", () => run());
+
+  $("btn-random").addEventListener("click", () => {
+    $("sorting").value = "random";
+    $("seed").value = "";
+    syncSortingFields();
+    run({ reset: true });
+  });
+
+  $("btn-favorites").addEventListener("click", () => {
+    if (state.view === "favorites") exitFavorites();
+    else renderFavorites();
+  });
+
+  $("btn-empty-browse").addEventListener("click", exitFavorites);
+
+  $("m-fav").addEventListener("click", () => {
+    const wallpaper = state.items[state.modalIndex];
+    if (wallpaper) toggleFavorite(wallpaper);
+  });
+
+  $("btn-seed").addEventListener("click", () => {
+    $("seed").value = "";
+    run({ reset: true });
+  });
+
+  $("btn-reset").addEventListener("click", resetFilters);
+
+  $("btn-update").addEventListener("click", () => checkForUpdate());
+  $("btn-empty-reset").addEventListener("click", resetFilters);
+  $("btn-empty-retry").addEventListener("click", () => run({ reset: true }));
+
+  $("btn-key-toggle").addEventListener("click", () => {
+    const input = $("apikey");
+    const toggle = $("btn-key-toggle");
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    toggle.setAttribute("aria-pressed", String(show));
+    toggle.setAttribute("aria-label", show ? "Hide API key" : "Show API key");
+    toggle.querySelector("use").setAttribute("href", show ? "#i-eye-off" : "#i-eye");
+  });
+
+  for (const name of Object.keys(RATIO_GROUPS)) {
+    $(`btn-ratio-${name}`).addEventListener("click", () => toggleRatioGroup(name));
+  }
+
+  for (const id of CATEGORY_IDS) {
+    $(id).addEventListener("change", () => {
+      if (!CATEGORY_IDS.some((other) => $(other).checked)) {
+        $(id).checked = true;
+        toast("Keep at least one category selected", "err");
+        return;
+      }
+      scheduleSearch();
+    });
+  }
+
+  for (const id of PURITY_IDS) {
+    $(id).addEventListener("change", () => {
+      if (!PURITY_IDS.some((other) => $(other).checked)) {
+        $(id).checked = true;
+        toast("Keep at least one purity selected", "err");
+        return;
+      }
+      scheduleSearch();
+    });
+  }
+
+  $("sorting").addEventListener("change", () => {
+    syncSortingFields();
+    scheduleSearch(0);
+  });
+  $("order").addEventListener("change", () => scheduleSearch(0));
+  $("toprange").addEventListener("change", () => scheduleSearch(0));
+
+  $("atleast").addEventListener("change", () => {
+    syncCustomResolution();
+    if ($("atleast").value !== "custom") scheduleSearch(0);
+  });
+  $("atleast-custom").addEventListener("input", () => scheduleSearch(600));
+
+  $("apikey").addEventListener("input", () => {
+    syncPurity();
+    scheduleSearch(600);
+  });
+
+  $("q").addEventListener("input", () => scheduleSearch(600));
+
+  $("color-on").addEventListener("change", () => scheduleSearch(0));
+  $("color").addEventListener("change", () => {
+    if (!$("color-on").checked) $("color-on").checked = true;
+    scheduleSearch(0);
+  });
+
+  for (const id of ["style", "m-style"]) {
+    $(id).addEventListener("change", () => {
+      $("style").value = $(id).value;
+      $("m-style").value = $(id).value;
+      persist();
+    });
+  }
+
+  $("modal").addEventListener("click", (event) => {
+    if (event.target.dataset.close !== undefined) closeModal();
+  });
+  $("m-prev").addEventListener("click", () => stepModal(-1));
+  $("m-next").addEventListener("click", () => stepModal(1));
+  $("m-full").addEventListener("click", () => {
+    const wallpaper = state.items[state.modalIndex];
+    if (wallpaper) $("m-img").src = wallpaper.path;
+  });
+  $("m-apply").addEventListener("click", () => {
+    const wallpaper = state.items[state.modalIndex];
+    if (wallpaper) applyWallpaper(wallpaper);
+  });
+  $("m-save").addEventListener("click", () => {
+    const wallpaper = state.items[state.modalIndex];
+    if (wallpaper) saveWallpaper(wallpaper);
+  });
+  $("m-open").addEventListener("click", async () => {
+    const wallpaper = state.items[state.modalIndex];
+    if (!wallpaper) return;
+    try {
+      await invoke("open_url", { url: wallpaper.url });
+    } catch (error) {
+      toast(String(error), "err");
+    }
+  });
+  $("m-copy").addEventListener("click", async () => {
+    const wallpaper = state.items[state.modalIndex];
+    if (!wallpaper) return;
+    const ok = await copyText(wallpaper.url);
+    if (ok) toast("Link copied");
+    else toast("Could not copy the link", "err");
+  });
+
+  document.addEventListener("keydown", (event) => {
+    const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
+    if (event.key === "Escape" && !$("modal").hidden) closeModal();
+    if (event.key === "/" && !typing) {
+      event.preventDefault();
+      $("q").focus();
+      $("q").select();
+    }
+    if ((event.key === "k" || event.key === "K") && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      $("q").focus();
+      $("q").select();
+    }
+    if (!$("modal").hidden && !typing) {
+      if (event.key === "ArrowUp") stepModal(-1);
+      if (event.key === "ArrowDown") stepModal(1);
+    }
+  });
+
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting) && $("modal").hidden) run();
+    },
+    { rootMargin: "700px" }
+  );
+  observer.observe($("loadmore"));
+}
+
+function init() {
+  // State first, so restored chips/swatches render pressed instead of empty.
+  restore();
+  loadFavorites();
+  chipGroup($("resolution-chips"), RESOLUTIONS, state.selected.resolutions);
+  ratioGroup($("ratio-chips"));
+  syncRatioState();
+  swatchGroup($("color-chips"));
+  wire();
+  syncSortingFields();
+  syncCustomResolution();
+  syncPurity();
+  run({ reset: true });
+  initUpdater();
+}
+
+init();

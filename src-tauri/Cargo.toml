@@ -1,0 +1,32 @@
+[package]
+name = "wallloom"
+version = "0.1.0"
+description = "WallLoom — lightweight Wallhaven wallpaper browser and applier"
+repository = "https://github.com/loaf684/wall-loom"
+edition = "2021"
+rust-version = "1.77"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+reqwest = { version = "0.12", features = ["json"] }
+tokio = { version = "1", features = ["time"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+
+# In-app updates are desktop-only; the updater verifies every bundle against the pubkey in
+# tauri.conf.json, so a release cannot be installed unless it was signed with the private key.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
