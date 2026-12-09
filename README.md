@@ -10,10 +10,12 @@ Repository: <https://github.com/loaf684/wall-loom>
 
 Two builds are published for every release (Windows x64):
 
-- **`WallLoom_<version>_x64-setup.exe`** — NSIS installer, installs per user (no admin
-  prompt) into `%LOCALAPPDATA%\WallLoom`, adds a Start Menu entry and an uninstaller.
-  Installed copies **auto-update**: the app checks the release feed at launch and offers
-  *Install & restart* when a signed newer build exists.
+- **`WallLoom_<version>_x64-setup.exe`** — NSIS installer, installs **for all users** into
+  `C:\Program Files\WallLoom` (`bundle.windows.nsis.installMode: "perMachine"`). Windows shows
+  a UAC prompt once: that directory and the machine-wide uninstall entry need administrator
+  rights. Adds a Start Menu entry and an uninstaller. Installed copies **auto-update**: the app
+  checks the release feed at launch and offers *Install & restart* when a signed newer build
+  exists; the update runs the same installer, so it prompts for elevation as well.
 - **`WallLoom_<version>_portable_x64.zip`** — the same app as a single exe, no install
   state. A portable copy cannot be replaced while it runs, so its update prompt opens the
   release page instead of installing over itself.
