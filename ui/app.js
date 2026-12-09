@@ -70,6 +70,8 @@ const state = {
   selected: { resolutions: new Set(), ratios: new Set(), colors: new Set() },
   view: "search",
   favorites: new Map(),
+  downloads: [],
+  downloadDir: "",
   modalIndex: -1,
   modalOpener: null,
   closeTimer: 0,
@@ -146,7 +148,7 @@ function toast(message, kind = "ok", options = {}) {
 
 const RELEASES_URL = "https://github.com/loaf684/wall-loom/releases/latest";
 
-const updater = { checking: false, installed: false, pending: null, loud: false };
+const updater = { checking: false, installed: false, pending: null, loud: false, toast: null };
 
 async function initUpdater() {
   try {
@@ -187,14 +189,18 @@ async function checkForUpdate({ quiet = false } = {}) {
     label.textContent = `Update to ${meta.version}`;
     announce(`WallLoom ${meta.version} is available`);
     const note = String(meta.body || "").trim().split("\n")[0];
-    toast(
-      note ? `WallLoom ${meta.version} is available — ${note}` : `WallLoom ${meta.version} is available`,
-      "ok",
-      {
+    const message = note
+      ? `WallLoom ${meta.version} is available — ${note}`
+      : `WallLoom ${meta.version} is available`;
+    // The launch check and a manual check can both find the same update: one invitation.
+    if (updater.toast && updater.toast.node.isConnected) {
+      updater.toast.text.textContent = message;
+    } else {
+      updater.toast = toast(message, "ok", {
         sticky: true,
         action: { label: updater.installed ? "Install & restart" : "Download", run: installUpdate },
-      }
-    );
+      });
+    }
   } catch (error) {
     label.textContent = idle;
     if (updater.loud) toast(String(error), "err");
@@ -464,17 +470,21 @@ function setBusy(busy) {
 /** Empty state with a recovery action, not a dead end (empty-states / error-clarity). */
 function showEmpty(kind, message) {
   const favorites = kind === "favorites";
+  const downloads = kind === "downloads";
   const isError = kind === "error";
+  const browseOnly = favorites || downloads;
   $("empty").hidden = false;
   $("empty-text").textContent = message;
   $("empty-hint").textContent = favorites
     ? "Use the heart on any wallpaper to keep it here."
-    : isError
-      ? "Check your connection (and the API key if you are using Sketchy/NSFW), then retry."
-      : "Try removing a filter — or reset them and browse everything.";
-  $("btn-empty-reset").hidden = favorites;
-  $("btn-empty-retry").hidden = favorites;
-  $("btn-empty-browse").hidden = !favorites;
+    : downloads
+      ? "Setting a wallpaper downloads it once into the folder above; it is reused from there."
+      : isError
+        ? "Check your connection (and the API key if you are using Sketchy/NSFW), then retry."
+        : "Try removing a filter — or reset them and browse everything.";
+  $("btn-empty-reset").hidden = browseOnly;
+  $("btn-empty-retry").hidden = browseOnly;
+  $("btn-empty-browse").hidden = !browseOnly;
   $("btn-empty-reset").className = isError ? "btn" : "btn btn-primary";
   $("btn-empty-retry").className = isError ? "btn btn-primary" : "btn";
 }
@@ -531,6 +541,8 @@ function toggleFavorite(wallpaper) {
 function renderFavorites() {
   state.view = "favorites";
   $("btn-favorites").setAttribute("aria-pressed", "true");
+  $("btn-downloads").setAttribute("aria-pressed", "false");
+  $("downloads-bar").hidden = true;
   state.items = [...state.favorites.values()].sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
   state.page = 1;
   state.lastPage = 1;
@@ -558,14 +570,253 @@ function exitFavorites() {
   run({ reset: true });
 }
 
+/* ---------------- downloads (the files the app has already fetched) ---------------- */
+
+/** Asset-protocol URL for a file on disk, so the grid can preview local files (CSP img-src). */
+function localSrc(path) {
+  try {
+    return window.__TAURI__.core.convertFileSrc(path);
+  } catch {
+    return "";
+  }
+}
+
+function formatDate(ms) {
+  if (!ms) return "—";
+  return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** Shape a disk file like a wallpaper, so the grid, detail panel and actions all work. */
+function downloadAsWallpaper(entry) {
+  const local = localSrc(entry.path);
+  const [width, height] = (entry.resolution || "").split("x").map(Number);
+  return {
+    local: true,
+    file: entry.file,
+    id: entry.id || entry.file,
+    // Only the recorded page is a link; a legacy file name is not proof of a Wallhaven id.
+    url: entry.page || "",
+    path: entry.path,
+    resolution: entry.resolution || "",
+    ratio: width && height ? (width / height).toFixed(2) : "—",
+    category: entry.category || "download",
+    purity: entry.purity || "",
+    favorites: 0,
+    views: 0,
+    file_type: entry.file.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg",
+    file_size: entry.bytes,
+    created_at: formatDate(entry.modified),
+    colors: [],
+    // A legacy file has no thumbnail: the full-size local image would be decoded per tile.
+    thumbs: { large: entry.thumb || "", small: entry.thumb || "", original: local },
+  };
+}
+
+/** What the Rust side stores next to a downloaded file so the Downloads view can label it. */
+function downloadMeta(wallpaper) {
+  return {
+    id: wallpaper.id,
+    page: wallpaper.url && wallpaper.url.startsWith("https://wallhaven.cc") ? wallpaper.url : "",
+    file: wallpaper.path,
+    thumb: wallpaper.thumbs.large.startsWith("http") ? wallpaper.thumbs.large : "",
+    resolution: wallpaper.resolution,
+    category: wallpaper.category,
+    purity: wallpaper.purity,
+  };
+}
+
+function downloadCard(entry, index) {
+  const wallpaper = state.items[index];
+  const card = el("article", "card card-file");
+  card.dataset.purity = entry.purity || "";
+  card.tabIndex = 0;
+  card.style.setProperty("--stagger", String(index % 9));
+  card.title = `${entry.file} · ${formatDate(entry.modified)}`;
+
+  const img = el("img");
+  img.loading = "lazy";
+  img.decoding = "async";
+  img.alt = `${entry.id} wallpaper file, ${entry.resolution || "resolution unknown"}, ${formatBytes(entry.bytes)}`;
+  img.src = wallpaper.thumbs.large;
+  img.addEventListener(
+    "error",
+    () => {
+      if (wallpaper.thumbs.small) img.src = wallpaper.thumbs.small;
+    },
+    { once: true }
+  );
+
+  // A file from before this view existed has no recorded thumbnail; the full-size image
+  // would be decoded per tile, so name it instead and preview it in the detail panel.
+  let media = img;
+  if (!wallpaper.thumbs.large) {
+    media = el("div", "card-placeholder");
+    media.append(icon("i-image", "icon-lg"), el("span", "placeholder-name", entry.file));
+  }
+
+  const badges = el("div", "badges");
+  badges.append(
+    el("span", "badge", entry.resolution || entry.file.split(".").pop().toUpperCase()),
+    el("span", "badge", formatBytes(entry.bytes))
+  );
+
+  const actions = el("div", "file-actions");
+  const applyBtn = button("", "btn btn-primary btn-sm");
+  applyBtn.append(icon("i-check", "icon-sm"), el("span", null, "Set wallpaper"));
+  applyBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    applyWallpaper(wallpaper, applyBtn);
+  });
+
+  const revealBtn = button("", "btn btn-icon btn-sm");
+  revealBtn.title = "Show in Explorer";
+  revealBtn.setAttribute("aria-label", `Show ${entry.file} in Explorer`);
+  revealBtn.append(icon("i-folder", "icon-sm"));
+  revealBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    invoke("downloads_reveal", { file: entry.file }).catch((error) => toast(String(error), "err"));
+  });
+
+  // Deleting a file cannot be undone, so the first click only arms the button.
+  const deleteBtn = button("", "btn btn-icon btn-sm");
+  deleteBtn.append(icon("i-trash", "icon-sm"));
+  const arm = (armed) => {
+    deleteBtn.classList.toggle("armed", armed);
+    deleteBtn.title = armed ? "Click again to delete" : "Delete download";
+    deleteBtn.setAttribute("aria-label", armed ? `Confirm deleting ${entry.file}` : `Delete ${entry.file}`);
+  };
+  arm(false);
+  let armed = 0;
+  deleteBtn.addEventListener("click", async (event) => {
+    event.stopPropagation();
+    if (!armed) {
+      arm(true);
+      announce(`Press delete again to remove ${entry.file}`);
+      armed = setTimeout(() => {
+        armed = 0;
+        arm(false);
+      }, 4000);
+      return;
+    }
+    clearTimeout(armed);
+    armed = 0;
+    arm(false);
+    try {
+      await invoke("downloads_delete", { file: entry.file });
+      toast(`${entry.file} deleted`);
+      renderDownloads();
+    } catch (error) {
+      toast(String(error), "err");
+    }
+  });
+
+  actions.append(applyBtn, revealBtn, deleteBtn);
+  card.append(media, badges, actions);
+  card.addEventListener("click", () => openModal(index));
+  card.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openModal(index);
+    }
+  });
+  return card;
+}
+
+async function renderDownloads() {
+  state.view = "downloads";
+  $("btn-downloads").setAttribute("aria-pressed", "true");
+  $("btn-favorites").setAttribute("aria-pressed", "false");
+  $("downloads-bar").hidden = false;
+  $("loadmore").hidden = true;
+  $("empty").hidden = true;
+  $("grid").replaceChildren();
+  $("filter-note").textContent = "";
+  $("summary").textContent = "Reading the download folder…";
+  closeModal({ restoreFocus: false });
+
+  let entries = [];
+  try {
+    entries = await invoke("downloads_list");
+    state.downloadDir = await invoke("downloads_dir");
+  } catch (error) {
+    toast(String(error), "err");
+  }
+  // A search started while the folder was being read owns the grid now.
+  if (state.view !== "downloads") return;
+
+  state.downloads = entries;
+  state.items = entries.map(downloadAsWallpaper);
+  state.page = 1;
+  state.lastPage = 1;
+  state.total = entries.length;
+  $("dl-dir").textContent = state.downloadDir;
+  $("dl-dir").title = state.downloadDir;
+  $("dl-count").textContent = String(entries.length);
+  const bytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
+  const label = !entries.length
+    ? "No downloads yet"
+    : `${entries.length} ${entries.length === 1 ? "download" : "downloads"} · ${formatBytes(bytes)} on disk`;
+  $("summary").textContent = label;
+  entries.forEach((entry, index) => $("grid").append(downloadCard(entry, index)));
+  if (!entries.length) showEmpty("downloads", "Nothing downloaded yet.");
+  announce(label);
+}
+
+function exitDownloads() {
+  if (state.view !== "downloads") return;
+  run({ reset: true });
+}
+
+/** Keep the top-bar count honest without touching the open Downloads view. */
+async function refreshDownloadCount() {
+  try {
+    const entries = await invoke("downloads_list");
+    $("dl-count").textContent = String(entries.length);
+  } catch {
+    // A missing folder simply means no downloads.
+  }
+}
+
+/** After a download lands: re-read the list when it is on screen, else just the count. */
+function syncDownloads() {
+  if (state.view === "downloads") return renderDownloads();
+  return refreshDownloadCount();
+}
+
+async function changeDownloadFolder() {
+  let picked = null;
+  try {
+    picked = await invoke("plugin:dialog|open", {
+      options: {
+        directory: true,
+        multiple: false,
+        title: "Choose where WallLoom downloads wallpapers",
+      },
+    });
+  } catch (error) {
+    toast(String(error), "err");
+    return;
+  }
+  if (!picked) return;
+  try {
+    const dir = await invoke("downloads_set_dir", { path: picked });
+    toast(`Download folder: ${dir}`);
+    renderDownloads();
+  } catch (error) {
+    toast(String(error), "err");
+  }
+}
+
 /* ---------------- search ---------------- */
 
 async function run({ reset = false } = {}) {
-  if (state.view === "favorites") {
+  if (state.view !== "search") {
     if (!reset) return;
-    // Any search leaves the favorites list.
+    // Any search leaves the favorites or downloads list.
     state.view = "search";
     $("btn-favorites").setAttribute("aria-pressed", "false");
+    $("btn-downloads").setAttribute("aria-pressed", "false");
+    $("downloads-bar").hidden = true;
   }
   if (!reset && (state.running > 0 || state.page >= state.lastPage)) return;
   const generation = reset ? (state.generation += 1) : state.generation;
@@ -638,13 +889,22 @@ function syncFilterFeedback() {
 async function applyWallpaper(wallpaper, trigger) {
   const style = $("style").value;
   setButtonBusy(trigger, true, { idle: "Set wallpaper", busy: "Setting…" });
-  $("m-status").textContent = "Downloading…";
+  $("m-status").textContent = wallpaper.local ? "Applying…" : "Downloading…";
   try {
-    const path = await invoke("apply_wallpaper", { url: wallpaper.path, id: wallpaper.id, style });
-    const label = `${wallpaper.resolution} · ${style}`;
+    const path = wallpaper.local
+      ? await invoke("apply_download", { file: wallpaper.file, style })
+      : await invoke("apply_wallpaper", {
+          url: wallpaper.path,
+          id: wallpaper.id,
+          style,
+          meta: downloadMeta(wallpaper),
+        });
+    const label = [wallpaper.resolution, style].filter(Boolean).join(" · ");
     toast(`Wallpaper applied · ${label}`);
     announce(`Wallpaper applied, ${label}`);
     $("m-status").textContent = `Applied ${label}`;
+    // A new file just landed in the download folder.
+    if (!wallpaper.local) syncDownloads();
     return path;
   } catch (error) {
     toast(String(error), "err");
@@ -660,7 +920,11 @@ async function saveWallpaper(wallpaper, trigger) {
   setButtonBusy(trigger, true, { idle: "Save to Pictures", busy: "Saving…" });
   $("m-status").textContent = "Saving…";
   try {
-    const path = await invoke("save_wallpaper", { url: wallpaper.path, id: wallpaper.id });
+    const path = await invoke("save_wallpaper", {
+      url: wallpaper.path,
+      id: wallpaper.id,
+      file: wallpaper.local ? wallpaper.file : null,
+    });
     toast(`Saved to ${path}`);
     $("m-status").textContent = path;
   } catch (error) {
@@ -689,8 +953,8 @@ function openModal(index) {
 
   $("m-img").src = wallpaper.thumbs.original;
   $("m-img").alt = `${wallpaper.category} wallpaper ${wallpaper.id}, ${wallpaper.resolution}`;
-  $("m-title").textContent = `Wallhaven · ${wallpaper.id}`;
-  $("m-resolution").textContent = wallpaper.resolution;
+  $("m-title").textContent = wallpaper.local ? `Download · ${wallpaper.id}` : `Wallhaven · ${wallpaper.id}`;
+  $("m-resolution").textContent = wallpaper.resolution || "—";
   $("m-ratio").textContent = wallpaper.ratio;
   $("m-file").textContent = wallpaper.file_type.replace("image/", "").toUpperCase();
   $("m-size").textContent = formatBytes(wallpaper.file_size);
@@ -700,6 +964,8 @@ function openModal(index) {
   $("m-favorites").textContent = wallpaper.favorites.toLocaleString();
   $("m-created").textContent = wallpaper.created_at;
   $("m-status").textContent = "";
+  // An old file may carry no page URL; nothing to open or copy then.
+  for (const id of ["m-open", "m-copy"]) $(id).disabled = !wallpaper.url;
 
   // Point the detail heart at this wallpaper; syncFavoritesUi paints its state.
   $("m-fav").dataset.favId = wallpaper.id;
@@ -966,7 +1232,17 @@ function wire() {
     else renderFavorites();
   });
 
-  $("btn-empty-browse").addEventListener("click", exitFavorites);
+  $("btn-downloads").addEventListener("click", () => {
+    if (state.view === "downloads") exitDownloads();
+    else renderDownloads();
+  });
+
+  $("btn-dl-change").addEventListener("click", changeDownloadFolder);
+  $("btn-dl-open").addEventListener("click", () => {
+    invoke("downloads_reveal", { file: null }).catch((error) => toast(String(error), "err"));
+  });
+
+  $("btn-empty-browse").addEventListener("click", () => run({ reset: true }));
 
   $("m-fav").addEventListener("click", () => {
     const wallpaper = state.items[state.modalIndex];
@@ -1061,7 +1337,7 @@ function wire() {
   $("m-next").addEventListener("click", () => stepModal(1));
   $("m-full").addEventListener("click", () => {
     const wallpaper = state.items[state.modalIndex];
-    if (wallpaper) $("m-img").src = wallpaper.path;
+    if (wallpaper) $("m-img").src = wallpaper.thumbs.original || wallpaper.path;
   });
   $("m-apply").addEventListener("click", () => {
     const wallpaper = state.items[state.modalIndex];
@@ -1130,6 +1406,7 @@ function init() {
   syncPurity();
   run({ reset: true });
   initUpdater();
+  refreshDownloadCount();
 }
 
 init();

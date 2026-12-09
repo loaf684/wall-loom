@@ -714,6 +714,49 @@ input[type="color"] {
   align-items: center;
 }
 
+/* ---------- downloads ---------- */
+
+.downloads-bar {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.dl-folder {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+}
+
+.dl-folder .label {
+  flex: 0 0 auto;
+  color: var(--color-muted-foreground);
+  font-size: var(--text-sm);
+}
+
+.dl-path {
+  max-width: min(52ch, 46vw);
+  overflow: hidden;
+  padding: 2px var(--space-2);
+  background: var(--color-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-foreground);
+  font: 400 var(--text-xs) / 1.6 var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dl-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
 /* ---------- update footer ---------- */
 
 .update-body {
@@ -857,6 +900,44 @@ input[type="color"] {
 .card:hover .overlay,
 .card:focus-within .overlay {
   opacity: 1;
+}
+
+/* Downloaded files: the actions stay visible — deleting is not a hover-only affordance. */
+.card-file .file-actions {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  justify-content: flex-end;
+  padding: var(--space-2);
+  background: linear-gradient(180deg, #02061700, #020617f2 72%);
+}
+
+.card-file .btn-icon.armed,
+.card-file .btn-icon.armed:hover {
+  color: var(--color-destructive);
+  border-color: var(--color-destructive);
+}
+
+/* A file with no recorded thumbnail: name it rather than decode the full-size image. */
+.card-placeholder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: var(--space-4);
+  color: var(--color-muted-foreground);
+  background: repeating-linear-gradient(135deg, #0e1223, #0e1223 12px, #131a2c 12px, #131a2c 24px);
+}
+
+.placeholder-name {
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-align: center;
 }
 
 /* Favorites: always-visible heart on the tile, mirrored in the top bar and detail panel. */

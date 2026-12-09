@@ -1,6 +1,6 @@
 [package]
 name = "wallloom"
-version = "0.1.0"
+version = "0.2.0"
 description = "WallLoom — lightweight Wallhaven wallpaper browser and applier"
 repository = "https://github.com/loaf684/wall-loom"
 edition = "2021"
@@ -10,7 +10,7 @@ rust-version = "1.77"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["protocol-asset"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 reqwest = { version = "0.12", features = ["json"] }
@@ -23,6 +23,8 @@ winreg = "0.56"
 # tauri.conf.json, so a release cannot be installed unless it was signed with the private key.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
+# Native folder picker for the downloads location.
+tauri-plugin-dialog = "2"
 
 [profile.release]
 opt-level = "s"

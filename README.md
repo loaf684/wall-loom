@@ -48,11 +48,19 @@ npx @tauri-apps/cli@2 build --bundles nsis
 - **Favorites**: the heart on a tile (or in the detail panel) stores that wallpaper locally,
   metadata included; **Favorites** in the top bar browses them without a network request.
   Wallhaven's API is read-only for favourites, so this list is device-local.
+- **Downloads**: every file the app fetches lands in the download folder shown at the top of
+  this view (`%LOCALAPPDATA%\com.wallloom.app\wallpapers` by default, **Change folder…** picks
+  another one with the native dialog). Each tile shows the file's resolution, size and
+  timestamp, with *Set wallpaper* (no second download), *Show in Explorer* and *Delete*
+  (two clicks — deleting a file cannot be undone). Files downloaded before this version have
+  no recorded metadata, so they are listed by file name and open full size in the detail
+  panel; everything downloaded from now on shows a real thumbnail. The setting and the
+  metadata index live in `%APPDATA%\com.wallloom.app\settings.json` and `downloads.json`.
 - **Sorting**: date added, **hot**, relevance, random, views, favorites, toplist (with range).
 - **Apply**: pick a thumbnail → `Set wallpaper`, or hover the card. The apply style
   (Fill/Fit/Stretch/Center/Tile/Span) is in the toolbar and in the detail panel.
-- Files are downloaded once into `%LOCALAPPDATA%\com.wallloom.app\wallpapers`;
-  `Save to Pictures` copies the full-resolution file to `Pictures\Wallhaven`.
+- `Save to Pictures` copies the full-resolution file to `Pictures\Wallhaven`, from the
+  network or from an existing download.
 - Filters, style, panel state and API key persist locally (`localStorage`).
 - **Updates** (sidebar footer): shows the running version and whether this copy is
   `installed` or `portable`, checks the release feed at launch, and offers
@@ -100,15 +108,17 @@ inline SVG in `ui/index.html`.
 ```
 src-tauri/src/api.rs        Wallhaven client: filter validation, query building, LRU page cache, throttle
 src-tauri/src/wallpaper.rs  download + registry style (WallpaperStyle/TileWallpaper) + SystemParametersInfoW
-src-tauri/src/main.rs       Tauri commands: search, apply_wallpaper, save_wallpaper, open_url, app_version, build_kind
-src-tauri/capabilities/     window permissions (core defaults + updater:default)
+src-tauri/src/downloads.rs  download folder (configurable), on-disk listing, delete/reveal, metadata index
+src-tauri/src/main.rs       Tauri commands: search, apply_wallpaper, apply_download, save_wallpaper,
+                            downloads_*, open_url, app_version, build_kind
+src-tauri/capabilities/     window permissions (core defaults + updater + dialog)
 src-tauri/icons/            app icon set (PNG + ICO)
 ui/                         index.html, styles.css, app.js, config.js (no bundler)
 ui/fonts/                   Fira Sans / Fira Code latin subsets + SIL OFL licenses
 ```
 
-`cargo test` covers the filter→query mapping, purity/API-key gating and the style registry
-values.
+`cargo test` covers the filter→query mapping, purity/API-key gating, the style registry
+values and the download-folder path guards.
 
 ## Releasing
 
@@ -124,22 +134,23 @@ export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/wallloom.key)"   # or the key f
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 npx @tauri-apps/cli@2 build --bundles nsis
 # 3. zip the bare exe for the portable build
-cd src-tauri/target/release && zip WallLoom_0.1.0_portable_x64.zip wallloom.exe
+cd src-tauri/target/release && zip WallLoom_<version>_portable_x64.zip wallloom.exe
 ```
 
-Release assets (all four are needed — the updater reads `latest.json` from
-`releases/latest/download`):
+Release assets — the update feed needs all three, and the signature is copied *into*
+`latest.json` (the `.sig` file itself stays local, uploading it would be dead weight):
 
 | Asset | Purpose |
 |---|---|
 | `WallLoom_<version>_x64-setup.exe` | installer; also the artifact the updater downloads |
-| `WallLoom_<version>_x64-setup.exe.sig` | its minisign signature, copied verbatim into `latest.json` |
 | `WallLoom_<version>_portable_x64.zip` | portable build, manual updates |
-| `latest.json` | `version` + `platforms["windows-x86_64"].{signature,url}`; visible versions must be higher than the running one |
+| `latest.json` | `version` + `platforms["windows-x86_64"].{signature,url}`; the version must be higher than the running one |
 
 ## Notes
 
 - `hot` is an undocumented sorting value that the endpoint honours distinctly from toplist;
   if a deployment ignores it, results fall back to date added.
 - Only `w.wallhaven.cc` / `th.wallhaven.cc` downloads and `wallhaven.cc` links are allowed.
+- Local previews in the Downloads view are served through Tauri's asset protocol, scoped at
+  runtime to the chosen download folder only.
 - Linux/macOS builds compile; setting the wallpaper returns "only supported on Windows".

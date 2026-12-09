@@ -1,9 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api;
+mod downloads;
 mod wallpaper;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use api::{ApiClient, Filters, SearchPage};
@@ -22,7 +22,8 @@ async fn search(
     state.api.search(&filters, page.unwrap_or(1)).await
 }
 
-/// Download (once) and set the wallpaper, returning the local file used.
+/// Download (once) into the download folder, remember what it is, then set it as the
+/// desktop wallpaper.
 #[tauri::command]
 async fn apply_wallpaper(
     app: AppHandle,
@@ -30,26 +31,66 @@ async fn apply_wallpaper(
     url: String,
     id: String,
     style: String,
+    meta: Option<downloads::Meta>,
 ) -> Result<String, String> {
-    let path = wallpaper::fetch(&state.api, &cache_dir(&app)?, &url, &id).await?;
+    let dir = downloads::download_dir(&app);
+    let path = wallpaper::fetch(&state.api, &dir, &url, &id).await?;
+    downloads::remember(&app, &path, &meta.unwrap_or_default());
     wallpaper::apply(&path, &style)?;
     Ok(path.display().to_string())
 }
 
-/// Keep a copy in the user's Pictures folder.
+/// Apply a file that is already in the download folder (no network round trip).
+#[tauri::command]
+fn apply_download(app: AppHandle, file: String, style: String) -> Result<String, String> {
+    let path = downloads::resolve(&app, &file)?;
+    wallpaper::apply(&path, &style)?;
+    Ok(path.display().to_string())
+}
+
+#[tauri::command]
+fn downloads_list(app: AppHandle) -> Vec<downloads::Download> {
+    downloads::list(&app)
+}
+
+#[tauri::command]
+fn downloads_dir(app: AppHandle) -> String {
+    downloads::plain_dir(&app)
+}
+
+#[tauri::command]
+fn downloads_set_dir(app: AppHandle, path: String) -> Result<String, String> {
+    downloads::set_download_dir(&app, &path)
+}
+
+#[tauri::command]
+fn downloads_delete(app: AppHandle, file: String) -> Result<(), String> {
+    downloads::delete(&app, &file)
+}
+
+#[tauri::command]
+fn downloads_reveal(app: AppHandle, file: Option<String>) -> Result<(), String> {
+    downloads::reveal(&app, file.as_deref())
+}
+
+/// Keep a copy in the user's Pictures folder, from the network or from a local download.
 #[tauri::command]
 async fn save_wallpaper(
     app: AppHandle,
     state: State<'_, AppState>,
     url: String,
     id: String,
+    file: Option<String>,
 ) -> Result<String, String> {
     let dir = app
         .path()
         .picture_dir()
         .map_err(|e| format!("No Pictures folder: {e}"))?
         .join("Wallhaven");
-    let path = wallpaper::fetch(&state.api, &dir, &url, &id).await?;
+    let path = match file {
+        Some(file) if !file.is_empty() => downloads::copy_local(&app, &file, &dir)?,
+        _ => wallpaper::fetch(&state.api, &dir, &url, &id).await?,
+    };
     Ok(path.display().to_string())
 }
 
@@ -113,26 +154,31 @@ fn opener(url: &str) -> Result<(), String> {
         .map_err(|e| format!("Could not open the browser: {e}"))
 }
 
-fn cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .app_cache_dir()
-        .map(|dir| dir.join("wallpapers"))
-        .map_err(|e| format!("No cache folder: {e}"))
-}
-
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            // The download folder is served to the webview for local previews.
+            downloads::prepare(app.handle());
+            Ok(())
+        })
         .manage(AppState {
             api: ApiClient::new(),
         })
         .invoke_handler(tauri::generate_handler![
             search,
             apply_wallpaper,
+            apply_download,
             save_wallpaper,
             open_url,
             app_version,
-            build_kind
+            build_kind,
+            downloads_list,
+            downloads_dir,
+            downloads_set_dir,
+            downloads_delete,
+            downloads_reveal
         ])
         .run(tauri::generate_context!())
         .expect("failed to run WallLoom");
