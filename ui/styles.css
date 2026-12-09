@@ -1157,12 +1157,6 @@ input[type="color"] {
   object-fit: contain;
 }
 
-.preview-actions {
-  position: absolute;
-  bottom: var(--space-3);
-  left: var(--space-3);
-}
-
 .details {
   padding: var(--space-5);
   overflow-y: auto;

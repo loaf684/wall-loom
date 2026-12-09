@@ -61,7 +61,9 @@ npx @tauri-apps/cli@2 build --bundles nsis
   metadata index live in `%APPDATA%\com.wallloom.app\settings.json` and `downloads.json`.
 - **Sorting**: date added, **hot**, relevance, random, views, favorites, toplist (with range).
 - **Apply**: pick a thumbnail → `Set wallpaper`, or hover the card. The apply style
-  (Fill/Fit/Stretch/Center/Tile/Span) is in the toolbar and in the detail panel.
+  (Fill/Fit/Stretch/Center/Tile/Span) is in the toolbar and in the detail panel. The detail
+  panel renders the full-resolution image itself (the original for a Wallhaven result, the
+  stored file for a download), falling back to the thumbnail if that load fails.
 - `Save to Pictures` copies the full-resolution file to `Pictures\Wallhaven`, from the
   network or from an existing download.
 - Filters, style, panel state and API key persist locally (`localStorage`).

@@ -583,6 +583,13 @@ function localSrc(path) {
   }
 }
 
+/** Full-resolution source for the detail preview: the stored file for a download, the
+ *  original image for a Wallhaven result. The thumbs are a fraction of that size. */
+function previewSrc(wallpaper) {
+  if (wallpaper.local) return wallpaper.thumbs.original || wallpaper.thumbs.large;
+  return wallpaper.path || wallpaper.thumbs.original;
+}
+
 function formatDate(ms) {
   if (!ms) return "—";
   return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -1005,8 +1012,16 @@ function openModal(index) {
   modal.classList.remove("is-closing");
   for (const node of document.querySelectorAll(".topbar, .shell, .skip-link")) node.inert = true;
 
-  $("m-img").src = wallpaper.thumbs.original;
-  $("m-img").alt = `${wallpaper.category} wallpaper ${wallpaper.id}, ${wallpaper.resolution}`;
+  // The preview opens on the full-resolution image, not a thumbnail: stepping through the
+  // panel is one full-size request per wallpaper. A failed load falls back to the thumb.
+  const preview = $("m-img");
+  preview.onerror = () => {
+    const thumb = wallpaper.thumbs.large;
+    if (thumb && preview.getAttribute("src") !== thumb) preview.src = thumb;
+    else preview.onerror = null;
+  };
+  preview.src = previewSrc(wallpaper);
+  preview.alt = `${wallpaper.category} wallpaper ${wallpaper.id}, ${wallpaper.resolution}`;
   $("m-title").textContent = wallpaper.local ? `Download · ${wallpaper.id}` : `Wallhaven · ${wallpaper.id}`;
   $("m-resolution").textContent = wallpaper.resolution || "—";
   $("m-ratio").textContent = wallpaper.ratio;
@@ -1399,10 +1414,6 @@ function wire() {
   });
   $("m-prev").addEventListener("click", () => stepModal(-1));
   $("m-next").addEventListener("click", () => stepModal(1));
-  $("m-full").addEventListener("click", () => {
-    const wallpaper = state.items[state.modalIndex];
-    if (wallpaper) $("m-img").src = wallpaper.thumbs.original || wallpaper.path;
-  });
   $("m-apply").addEventListener("click", () => {
     const wallpaper = state.items[state.modalIndex];
     if (wallpaper) applyWallpaper(wallpaper);
