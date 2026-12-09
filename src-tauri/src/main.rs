@@ -22,6 +22,16 @@ async fn search(
     state.api.search(&filters, page.unwrap_or(1)).await
 }
 
+/// Tags for one wallpaper: the search listing has none, so the detail panel asks here.
+#[tauri::command]
+async fn wallpaper_tags(
+    state: State<'_, AppState>,
+    id: String,
+    apikey: Option<String>,
+) -> Result<Vec<api::Tag>, String> {
+    state.api.tags(&id, apikey.as_deref().unwrap_or_default()).await
+}
+
 /// Download (once) into the download folder, remember what it is, then set it as the
 /// desktop wallpaper.
 #[tauri::command]
@@ -179,6 +189,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             search,
+            wallpaper_tags,
             apply_wallpaper,
             apply_download,
             save_wallpaper,

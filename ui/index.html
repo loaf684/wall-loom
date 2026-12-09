@@ -270,7 +270,7 @@
           </summary>
           <div class="group-body">
             <label class="sr-only" for="apikey">Wallhaven API key</label>
-            <span class="row">
+            <span class="key-field">
               <input type="password" id="apikey" class="text-input" placeholder="32 characters" autocomplete="off" spellcheck="false" />
               <button class="btn btn-icon" id="btn-key-toggle" type="button" aria-label="Show API key" aria-pressed="false">
                 <svg class="icon icon-sm" aria-hidden="true"><use href="#i-eye" /></svg>
@@ -386,6 +386,10 @@
             <div><dt>Favorites</dt><dd id="m-favorites"></dd></div>
             <div><dt>Added</dt><dd id="m-created"></dd></div>
           </dl>
+          <div class="tag-block" id="m-tag-block" hidden>
+            <span class="label">Tags</span>
+            <div class="tag-list" id="m-tags" role="group" aria-label="Wallpaper tags"></div>
+          </div>
           <div class="palette" id="m-colors" role="group" aria-label="Wallpaper colors"></div>
           <label class="field"><span class="label">Apply as</span>
             <select id="m-style">

@@ -5,10 +5,13 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 const API: &str = "https://wallhaven.cc/api/v1/search";
+/// Search listings carry no tags; the per-wallpaper endpoint does.
+const INFO: &str = "https://wallhaven.cc/api/v1/w";
 const USER_AGENT: &str = "wall/0.1 (desktop wallpaper browser)";
 /// Wallhaven allows 45 requests per minute; keep one slot free of bursts.
 const MIN_INTERVAL: Duration = Duration::from_millis(1400);
 const CACHE_PAGES: usize = 64;
+const CACHE_TAGS: usize = 256;
 const SORTINGS: [&str; 7] = [
     "date_added",
     "relevance",
@@ -79,6 +82,21 @@ pub struct SearchPage {
     pub last_page: u32,
     pub total: u64,
     pub seed: Option<String>,
+    /// Set when the query was an exact tag search (`id:123`): Wallhaven resolves the
+    /// numeric tag id to its name in `meta.query`.
+    pub tag: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Tag {
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub alias: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub purity: String,
 }
 
 #[derive(Deserialize)]
@@ -93,6 +111,31 @@ struct Meta {
     last_page: u32,
     total: u64,
     seed: Option<String>,
+    /// A plain string for ordinary searches, `{id, tag}` for an exact tag search.
+    query: Option<serde_json::Value>,
+}
+
+impl Meta {
+    /// The tag an `id:<n>` search resolved to, if this was one.
+    fn resolved_tag(&self) -> Option<String> {
+        self.query
+            .as_ref()?
+            .get("tag")?
+            .as_str()
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_string)
+    }
+}
+
+#[derive(Deserialize)]
+struct InfoResponse {
+    data: InfoData,
+}
+
+#[derive(Deserialize)]
+struct InfoData {
+    #[serde(default)]
+    tags: Vec<Tag>,
 }
 
 #[derive(Deserialize)]
@@ -237,6 +280,7 @@ pub fn build_query(filters: &Filters) -> Result<Vec<(String, String)>, String> {
 struct Cache {
     pages: HashMap<String, Arc<SearchPage>>,
     order: VecDeque<String>,
+    tags: HashMap<String, Vec<Tag>>,
 }
 
 pub struct ApiClient {
@@ -307,12 +351,14 @@ impl ApiClient {
 
         let parsed: ApiResponse = serde_json::from_str(&body)
             .map_err(|e| format!("Unexpected Wallhaven response: {e}"))?;
+        let tag = parsed.meta.resolved_tag();
         let result = Arc::new(SearchPage {
             items: parsed.data,
             page: parsed.meta.current_page,
             last_page: parsed.meta.last_page,
             total: parsed.meta.total,
             seed: parsed.meta.seed,
+            tag,
         });
 
         let mut cache = self.cache.lock().unwrap();
@@ -324,6 +370,55 @@ impl ApiClient {
         cache.pages.insert(key.clone(), result.clone());
         cache.order.push_back(key);
         Ok(result)
+    }
+
+    /// Tags of one wallpaper. Search listings do not carry them, so this is one request
+    /// per wallpaper (`/api/v1/w/{id}`), cached and behind the same rate limiter.
+    pub async fn tags(&self, id: &str, apikey: &str) -> Result<Vec<Tag>, String> {
+        let id = id.trim();
+        // Ids are `[a-z0-9]{6}`; anything else would build a different Wallhaven URL.
+        if id.len() > 32 || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err("Invalid wallpaper id".into());
+        }
+        let key = format!("{id}|{}", !apikey.is_empty());
+        if let Some(hit) = self.cache.lock().unwrap().tags.get(&key) {
+            return Ok(hit.clone());
+        }
+
+        self.throttle().await;
+        let mut request = self.http.get(format!("{INFO}/{id}"));
+        if !apikey.is_empty() {
+            request = request.query(&[("apikey", apikey)]);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|e| format!("Could not reach Wallhaven: {e}"))?;
+        let status = response.status();
+        let body = response
+            .text()
+            .await
+            .map_err(|e| format!("Could not read the response: {e}"))?;
+        if !status.is_success() {
+            let detail = serde_json::from_str::<ApiError>(&body)
+                .map(|e| e.error)
+                .unwrap_or_else(|_| format!("HTTP {status}"));
+            return Err(match status.as_u16() {
+                401 => "Wallhaven rejected the request — check your API key".to_string(),
+                429 => "Wallhaven rate limit reached — retry in a minute".to_string(),
+                _ => detail,
+            });
+        }
+        let parsed: InfoResponse = serde_json::from_str(&body)
+            .map_err(|e| format!("Unexpected Wallhaven response: {e}"))?;
+        let tags = parsed.data.tags;
+
+        let mut cache = self.cache.lock().unwrap();
+        if cache.tags.len() >= CACHE_TAGS {
+            cache.tags.clear();
+        }
+        cache.tags.insert(key, tags.clone());
+        Ok(tags)
     }
 
     /// Serialize requests so bursts never trip the API rate limit.

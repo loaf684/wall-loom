@@ -66,6 +66,10 @@ npx @tauri-apps/cli@2 build --bundles nsis
   (Fill/Fit/Stretch/Center/Tile/Span) is in the toolbar and in the detail panel. The detail
   panel renders the full-resolution image itself (the original for a Wallhaven result, the
   stored file for a download), falling back to the thumbnail if that load fails.
+- **Tags**: the detail panel lists the wallpaper's Wallhaven tags — search listings carry none,
+  so it is one cached `api/v1/w/{id}` request per wallpaper. Clicking a tag runs that tag's
+  exact `id:<n>` search (the same query wallhaven.cc's own tag pages use), and the filter note
+  shows the resolved tag name instead of the raw query.
 - `Save to Pictures` copies the full-resolution file to `Pictures\Wallhaven`, from the
   network or from an existing download.
 - Filters, style, panel state and API key persist locally (`localStorage`).
@@ -115,11 +119,11 @@ inline SVG in `ui/index.html`.
 ## Layout
 
 ```
-src-tauri/src/api.rs        Wallhaven client: filter validation, query building, LRU page cache, throttle
+src-tauri/src/api.rs        Wallhaven client: filter validation, query building, page/tag caches, throttle
 src-tauri/src/wallpaper.rs  download + registry style (WallpaperStyle/TileWallpaper) + SystemParametersInfoW
 src-tauri/src/downloads.rs  download folder (configurable + resettable), on-disk listing, delete/reveal, metadata index
-src-tauri/src/main.rs       Tauri commands: search, apply_wallpaper, apply_download, save_wallpaper,
-                            downloads_*, open_url, app_version, build_kind
+src-tauri/src/main.rs       Tauri commands: search, wallpaper_tags, apply_wallpaper, apply_download,
+                            save_wallpaper, downloads_*, open_url, app_version, build_kind
 src-tauri/capabilities/     window permissions (core defaults + updater + dialog)
 src-tauri/icons/            app icon set (PNG + ICO)
 ui/                         index.html, styles.css, app.js, config.js (no bundler)

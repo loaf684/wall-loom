@@ -77,6 +77,12 @@ const state = {
   modalIndex: -1,
   modalOpener: null,
   closeTimer: 0,
+  // The tag an `id:<n>` search resolved to, and the query it came from.
+  tag: "",
+  tagQuery: "",
+  // Tags are immutable per wallpaper, so one fetch per id is enough.
+  tags: new Map(),
+  tagToken: 0,
 };
 
 /* ---------------- helpers ---------------- */
@@ -316,9 +322,10 @@ function readFilters() {
   };
 }
 
-function describe(filters) {
+function describe(filters, tag = "") {
   const parts = [];
-  if (filters.query) parts.push(`“${filters.query}”`);
+  if (tag) parts.push(`tag “${tag}”`);
+  else if (filters.query) parts.push(`“${filters.query}”`);
   if (filters.categories !== "111") {
     const names = ["general", "anime", "people"].filter((_, i) => filters.categories[i] === "1");
     parts.push(names.join("/"));
@@ -348,6 +355,11 @@ function describe(filters) {
   if (filters.colors.length) parts.push(filters.colors.map((c) => `#${c}`).join(" "));
   if (filters.seed) parts.push(`seed ${filters.seed}`);
   return parts.join(" · ");
+}
+
+/** The resolved tag name, but only while the query it came from is still the one on screen. */
+function tagLabel(filters) {
+  return state.tag && filters.query === state.tagQuery ? state.tag : "";
 }
 
 /* ---------------- rendering ---------------- */
@@ -460,7 +472,7 @@ function renderStatus(filters) {
     state.total > 0
       ? `${state.total.toLocaleString()} wallpapers · page ${state.page} of ${state.lastPage}`
       : "No results";
-  $("filter-note").textContent = describe(filters);
+  $("filter-note").textContent = describe(filters, tagLabel(filters));
   $("loadmore").hidden = state.page >= state.lastPage || state.items.length === 0;
 }
 
@@ -903,14 +915,18 @@ async function run({ reset = false } = {}) {
     state.page = result.page;
     state.lastPage = result.last_page;
     state.total = result.total;
+    // An `id:<n>` query is an exact tag search; Wallhaven resolves the tag name for us.
+    state.tag = result.tag || "";
+    state.tagQuery = filters.query;
     if (filters.sorting === "random" && result.seed) $("seed").value = result.seed;
     appendItems(result.items);
     renderStatus({ ...filters, seed: $("seed").value.trim() });
     persist();
     if (reset) {
+      const tag = tagLabel(filters);
       announce(
         state.total > 0
-          ? `${state.total} wallpapers match. Page ${state.page} of ${state.lastPage}.`
+          ? `${state.total} wallpapers ${tag ? `tagged “${tag}”` : "match"}. Page ${state.page} of ${state.lastPage}.`
           : "No wallpapers match the current filters."
       );
     }
@@ -941,7 +957,8 @@ function scheduleSearch(delay = 360) {
 
 /** Show and store the requested filters immediately, before any request is spent. */
 function syncFilterFeedback() {
-  $("filter-note").textContent = describe(readFilters());
+  const filters = readFilters();
+  $("filter-note").textContent = describe(filters, tagLabel(filters));
   persist();
 }
 
@@ -1059,6 +1076,7 @@ function openModal(index) {
 
   $("m-prev").disabled = index === 0;
   $("m-next").disabled = index >= state.items.length - 1;
+  loadTags(wallpaper, (state.tagToken += 1));
   // Focus moves into the dialog on open (WAI-ARIA APG dialog pattern); the background is
   // inert, so Tab stays inside until it closes.
   $("m-apply").focus();
@@ -1097,6 +1115,68 @@ function stepModal(delta) {
     return;
   }
   openModal(next);
+}
+
+/* ---------------- tags ---------------- */
+
+/** Wallhaven short ids are six alphanumerics; a legacy download's file name is not one. */
+function looksLikeId(id) {
+  return /^[a-z0-9]{6}$/i.test(id);
+}
+
+function tagChip(tag) {
+  const chip = el("button", "chip", tag.name);
+  chip.type = "button";
+  const detail = [tag.category, tag.purity].filter(Boolean).join(" · ");
+  chip.title = `Search wallpapers tagged “${tag.name}”${detail ? ` — ${detail}` : ""}`;
+  chip.setAttribute("aria-label", `Search wallpapers tagged ${tag.name}`);
+  chip.addEventListener("click", () => applyTag(tag));
+  return chip;
+}
+
+/** Exact tag search — the same query wallhaven.cc's own tag pages use. */
+function applyTag(tag) {
+  $("q").value = `id:${tag.id}`;
+  run({ reset: true });
+}
+
+/** The open wallpaper's tags. Search listings carry none, so this is one request per id. */
+async function loadTags(wallpaper, token) {
+  const block = $("m-tag-block");
+  const list = $("m-tags");
+  block.hidden = true;
+  list.replaceChildren();
+  if (wallpaper.local && !looksLikeId(wallpaper.id)) return;
+
+  const cached = state.tags.get(wallpaper.id);
+  if (cached) {
+    if (cached.length) paintTags(cached, token);
+    return;
+  }
+
+  block.hidden = false;
+  list.append(el("span", "hint", "Loading tags…"));
+  let tags = [];
+  try {
+    tags = await invoke("wallpaper_tags", {
+      id: wallpaper.id,
+      apikey: $("apikey").value.trim(),
+    });
+  } catch {
+    // Offline, rate limited, or a file name that is not a Wallhaven id: no tag row.
+    if (token === state.tagToken) block.hidden = true;
+    return;
+  }
+  if (token !== state.tagToken) return;
+  state.tags.set(wallpaper.id, tags);
+  if (tags.length) paintTags(tags, token);
+  else block.hidden = true;
+}
+
+function paintTags(tags, token) {
+  if (token !== state.tagToken) return;
+  $("m-tag-block").hidden = false;
+  $("m-tags").replaceChildren(...tags.map(tagChip));
 }
 
 /* ---------------- persistence ---------------- */
