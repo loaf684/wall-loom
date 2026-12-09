@@ -64,13 +64,13 @@ fn downloads_set_dir(app: AppHandle, path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn downloads_delete(app: AppHandle, file: String) -> Result<(), String> {
-    downloads::delete(&app, &file)
+fn downloads_delete_many(app: AppHandle, files: Vec<String>) -> downloads::Deleted {
+    downloads::delete_many(&app, &files)
 }
 
 #[tauri::command]
-fn downloads_reveal(app: AppHandle, file: Option<String>) -> Result<(), String> {
-    downloads::reveal(&app, file.as_deref())
+fn downloads_reveal(app: AppHandle) -> Result<(), String> {
+    downloads::reveal(&app)
 }
 
 /// Keep a copy in the user's Pictures folder, from the network or from a local download.
@@ -158,6 +158,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .setup(|app| {
             // The download folder is served to the webview for local previews.
             downloads::prepare(app.handle());
@@ -177,7 +178,7 @@ fn main() {
             downloads_list,
             downloads_dir,
             downloads_set_dir,
-            downloads_delete,
+            downloads_delete_many,
             downloads_reveal
         ])
         .run(tauri::generate_context!())

@@ -72,6 +72,7 @@ const state = {
   favorites: new Map(),
   downloads: [],
   downloadDir: "",
+  selection: new Set(),
   modalIndex: -1,
   modalOpener: null,
   closeTimer: 0,
@@ -629,6 +630,7 @@ function downloadCard(entry, index) {
   const wallpaper = state.items[index];
   const card = el("article", "card card-file");
   card.dataset.purity = entry.purity || "";
+  card.dataset.selected = String(state.selection.has(entry.file));
   card.tabIndex = 0;
   card.style.setProperty("--stagger", String(index % 9));
   card.title = `${entry.file} · ${formatDate(entry.modified)}`;
@@ -661,6 +663,21 @@ function downloadCard(entry, index) {
   );
 
   const actions = el("div", "file-actions");
+  const pick = el("label", "pick");
+  const box = el("input");
+  box.type = "checkbox";
+  box.dataset.file = entry.file;
+  box.checked = state.selection.has(entry.file);
+  box.setAttribute("aria-label", `Select ${entry.file}`);
+  box.addEventListener("click", (event) => event.stopPropagation());
+  box.addEventListener("change", () => {
+    if (box.checked) state.selection.add(entry.file);
+    else state.selection.delete(entry.file);
+    card.dataset.selected = String(box.checked);
+    syncSelectionUi();
+  });
+  pick.append(box);
+
   const applyBtn = button("", "btn btn-primary btn-sm");
   applyBtn.append(icon("i-check", "icon-sm"), el("span", null, "Set wallpaper"));
   applyBtn.addEventListener("click", (event) => {
@@ -668,49 +685,16 @@ function downloadCard(entry, index) {
     applyWallpaper(wallpaper, applyBtn);
   });
 
-  const revealBtn = button("", "btn btn-icon btn-sm");
-  revealBtn.title = "Show in Explorer";
-  revealBtn.setAttribute("aria-label", `Show ${entry.file} in Explorer`);
-  revealBtn.append(icon("i-folder", "icon-sm"));
-  revealBtn.addEventListener("click", (event) => {
-    event.stopPropagation();
-    invoke("downloads_reveal", { file: entry.file }).catch((error) => toast(String(error), "err"));
-  });
-
-  // Deleting a file cannot be undone, so the first click only arms the button.
-  const deleteBtn = button("", "btn btn-icon btn-sm");
+  const deleteBtn = button("", "btn btn-icon btn-sm btn-danger");
+  deleteBtn.title = "Delete this file";
+  deleteBtn.setAttribute("aria-label", `Delete ${entry.file}`);
   deleteBtn.append(icon("i-trash", "icon-sm"));
-  const arm = (armed) => {
-    deleteBtn.classList.toggle("armed", armed);
-    deleteBtn.title = armed ? "Click again to delete" : "Delete download";
-    deleteBtn.setAttribute("aria-label", armed ? `Confirm deleting ${entry.file}` : `Delete ${entry.file}`);
-  };
-  arm(false);
-  let armed = 0;
-  deleteBtn.addEventListener("click", async (event) => {
+  deleteBtn.addEventListener("click", (event) => {
     event.stopPropagation();
-    if (!armed) {
-      arm(true);
-      announce(`Press delete again to remove ${entry.file}`);
-      armed = setTimeout(() => {
-        armed = 0;
-        arm(false);
-      }, 4000);
-      return;
-    }
-    clearTimeout(armed);
-    armed = 0;
-    arm(false);
-    try {
-      await invoke("downloads_delete", { file: entry.file });
-      toast(`${entry.file} deleted`);
-      renderDownloads();
-    } catch (error) {
-      toast(String(error), "err");
-    }
+    removeDownloads([entry.file]);
   });
 
-  actions.append(applyBtn, revealBtn, deleteBtn);
+  actions.append(pick, applyBtn, deleteBtn);
   card.append(media, badges, actions);
   card.addEventListener("click", () => openModal(index));
   card.addEventListener("keydown", (event) => {
@@ -722,8 +706,50 @@ function downloadCard(entry, index) {
   return card;
 }
 
+/** Selection bar state: how many tiles are picked and whether that is all of them. */
+function syncSelectionUi() {
+  const total = state.downloads.length;
+  const count = state.selection.size;
+  const all = $("dl-all");
+  all.checked = total > 0 && count === total;
+  all.indeterminate = count > 0 && count < total;
+  $("dl-selected").textContent = `${count} of ${total} selected`;
+  const remove = $("btn-dl-delete");
+  remove.disabled = count === 0;
+  remove.textContent = count > 1 ? `Delete ${count} files` : "Delete selected";
+}
+
+/** Paint the current selection onto the tiles (Select all, and after a delete). */
+function applySelection() {
+  for (const card of document.querySelectorAll(".card-file")) {
+    const box = card.querySelector(".pick input");
+    if (!box) continue;
+    const on = state.selection.has(box.dataset.file);
+    box.checked = on;
+    card.dataset.selected = String(on);
+  }
+  syncSelectionUi();
+}
+
+/** Delete one or many files in a single pass, then re-read the folder. */
+async function removeDownloads(files) {
+  if (!files.length) return;
+  try {
+    const outcome = await invoke("downloads_delete_many", { files });
+    const failed = outcome.failed || [];
+    if (files.length === 1 && outcome.deleted === 1) toast(`${files[0]} deleted`);
+    else if (outcome.deleted > 0) toast(`${outcome.deleted} ${outcome.deleted === 1 ? "file" : "files"} deleted`);
+    if (failed.length) toast(`Could not delete ${failed.join(", ")}`, "err");
+    for (const file of files) state.selection.delete(file);
+    await renderDownloads();
+  } catch (error) {
+    toast(String(error), "err");
+  }
+}
+
 async function renderDownloads() {
   state.view = "downloads";
+  state.selection.clear();
   $("btn-downloads").setAttribute("aria-pressed", "true");
   $("btn-favorites").setAttribute("aria-pressed", "false");
   $("downloads-bar").hidden = false;
@@ -758,6 +784,7 @@ async function renderDownloads() {
     : `${entries.length} ${entries.length === 1 ? "download" : "downloads"} · ${formatBytes(bytes)} on disk`;
   $("summary").textContent = label;
   entries.forEach((entry, index) => $("grid").append(downloadCard(entry, index)));
+  syncSelectionUi();
   if (!entries.length) showEmpty("downloads", "Nothing downloaded yet.");
   announce(label);
 }
@@ -1239,8 +1266,17 @@ function wire() {
 
   $("btn-dl-change").addEventListener("click", changeDownloadFolder);
   $("btn-dl-open").addEventListener("click", () => {
-    invoke("downloads_reveal", { file: null }).catch((error) => toast(String(error), "err"));
+    invoke("downloads_reveal").catch((error) => toast(String(error), "err"));
   });
+  $("dl-all").addEventListener("change", () => {
+    if ($("dl-all").checked) {
+      for (const entry of state.downloads) state.selection.add(entry.file);
+    } else {
+      state.selection.clear();
+    }
+    applySelection();
+  });
+  $("btn-dl-delete").addEventListener("click", () => removeDownloads([...state.selection]));
 
   $("btn-empty-browse").addEventListener("click", () => run({ reset: true }));
 
@@ -1378,8 +1414,8 @@ function wire() {
       $("q").select();
     }
     if (!$("modal").hidden && !typing) {
-      if (event.key === "ArrowUp") stepModal(-1);
-      if (event.key === "ArrowDown") stepModal(1);
+      if (event.key === "ArrowUp" || event.key === "ArrowLeft") stepModal(-1);
+      if (event.key === "ArrowDown" || event.key === "ArrowRight") stepModal(1);
     }
   });
 

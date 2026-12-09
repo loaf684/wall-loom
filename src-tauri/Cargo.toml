@@ -1,6 +1,6 @@
 [package]
 name = "wallloom"
-version = "0.2.0"
+version = "0.3.0"
 description = "WallLoom — lightweight Wallhaven wallpaper browser and applier"
 repository = "https://github.com/loaf684/wall-loom"
 edition = "2021"
@@ -25,6 +25,8 @@ winreg = "0.56"
 tauri-plugin-updater = "2"
 # Native folder picker for the downloads location.
 tauri-plugin-dialog = "2"
+# Window size, position and maximized state are stored and restored on the next launch.
+tauri-plugin-window-state = "2"
 
 [profile.release]
 opt-level = "s"

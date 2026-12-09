@@ -51,9 +51,10 @@ npx @tauri-apps/cli@2 build --bundles nsis
 - **Downloads**: every file the app fetches lands in the download folder shown at the top of
   this view (`%LOCALAPPDATA%\com.wallloom.app\wallpapers` by default, **Change folder…** picks
   another one with the native dialog). Each tile shows the file's resolution, size and
-  timestamp, with *Set wallpaper* (no second download), *Show in Explorer* and *Delete*
-  (two clicks — deleting a file cannot be undone). Files downloaded before this version have
-  no recorded metadata, so they are listed by file name and open full size in the detail
+  timestamp, with *Set wallpaper* (no second download) and a one-click *Delete*; **Select all**
+  and the per-tile checkboxes delete any number of files in one action (`Delete N files`).
+  *Open folder* reveals the download folder in Explorer. Files downloaded before this version
+  have no recorded metadata, so they are listed by file name and open full size in the detail
   panel; everything downloaded from now on shows a real thumbnail. The setting and the
   metadata index live in `%APPDATA%\com.wallloom.app\settings.json` and `downloads.json`.
 - **Sorting**: date added, **hot**, relevance, random, views, favorites, toplist (with range).
@@ -66,8 +67,10 @@ npx @tauri-apps/cli@2 build --bundles nsis
   `installed` or `portable`, checks the release feed at launch, and offers
   *Install & restart* when a signed newer build exists. The check is silent and never blocks
   the app when the network is down.
-- Keyboard: `/` or `Ctrl+K` focuses search, `↑`/`↓` move through wallpapers in the detail
-  panel, `Esc` closes it, and focus returns to the thumbnail you opened it from.
+- Keyboard: `/` or `Ctrl+K` focuses search, `↑`/`↓` (or `←`/`→`) move through wallpapers in the
+  detail panel, `Esc` closes it, and focus returns to the thumbnail you opened it from.
+- The window size, position and maximized state are restored on the next launch
+  (`%APPDATA%\com.wallloom.app\.window-state.json`).
 
 **API key**: 32-character key from `https://wallhaven.cc/settings/account`. Paste it into the
 API key field in the sidebar — it is remembered on that device. Without a key Wallhaven

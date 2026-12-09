@@ -116,6 +116,11 @@ pub fn set_download_dir(app: &AppHandle, path: &str) -> Result<String, String> {
     if path.as_os_str().is_empty() {
         return Err("Choose a folder first".into());
     }
+    // A drive-relative path (`C:Wallpapers`) would resolve against the process working
+    // directory and quietly create a folder somewhere the user never asked for.
+    if !path.is_absolute() {
+        return Err("The folder needs a full path, for example C:\\Wallpapers".into());
+    }
     fs::create_dir_all(&path).map_err(|e| format!("Could not create {}: {e}", path.display()))?;
     let resolved = path.canonicalize().unwrap_or(path);
     if !resolved.is_dir() {
@@ -224,6 +229,14 @@ pub fn list(app: &AppHandle) -> Vec<Download> {
     out
 }
 
+/// Outcome of a bulk delete: how many files went, and which ones could not.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Deleted {
+    pub deleted: usize,
+    pub failed: Vec<String>,
+}
+
 /// Resolve a listed file name to its absolute path (applying a download costs no network).
 pub fn resolve(app: &AppHandle, file: &str) -> Result<PathBuf, String> {
     let path = safe_join(&download_dir(app), file)?;
@@ -238,14 +251,33 @@ pub fn plain_dir(app: &AppHandle) -> String {
     plain(&download_dir(app))
 }
 
-pub fn delete(app: &AppHandle, file: &str) -> Result<(), String> {
-    let path = safe_join(&download_dir(app), file)?;
-    fs::remove_file(&path).map_err(|e| format!("Could not delete {}: {e}", plain(&path)))?;
+/// Delete several files in one pass; the index is written once at the end.
+pub fn delete_many(app: &AppHandle, files: &[String]) -> Deleted {
+    let dir = download_dir(app);
     let mut index = read_index(app);
-    if index.remove(file).is_some() {
+    let mut deleted = 0usize;
+    let mut failed = Vec::new();
+    let mut index_changed = false;
+    for file in files {
+        let path = match safe_join(&dir, file) {
+            Ok(path) => path,
+            Err(_) => {
+                failed.push(file.clone());
+                continue;
+            }
+        };
+        match fs::remove_file(&path) {
+            Ok(()) => {
+                deleted += 1;
+                index_changed |= index.remove(file).is_some();
+            }
+            Err(_) => failed.push(file.clone()),
+        }
+    }
+    if index_changed {
         let _ = write_index(app, &index);
     }
-    Ok(())
+    Deleted { deleted, failed }
 }
 
 /// Copy an already downloaded file out of the download folder (Save to Pictures).
@@ -262,25 +294,16 @@ pub fn copy_local(app: &AppHandle, file: &str, dir: &Path) -> Result<PathBuf, St
     Ok(dest)
 }
 
-/// Show a file (or the folder itself) in Explorer.
-pub fn reveal(app: &AppHandle, file: Option<&str>) -> Result<(), String> {
+/// Show the download folder in Explorer.
+pub fn reveal(app: &AppHandle) -> Result<(), String> {
     let dir = download_dir(app);
-    let target = match file {
-        Some(file) => safe_join(&dir, file)?,
-        None => dir.clone(),
-    };
-    if !target.exists() {
-        return Err("That download is gone".into());
+    if !dir.is_dir() {
+        return Err("The download folder does not exist yet".into());
     }
     #[cfg(windows)]
     {
-        let arg = if file.is_some() {
-            format!("/select,\"{}\"", plain(&target))
-        } else {
-            plain(&target)
-        };
         std::process::Command::new("explorer")
-            .arg(arg)
+            .arg(plain(&dir))
             .spawn()
             .map(|_| ())
             .map_err(|e| format!("Could not open Explorer: {e}"))
@@ -288,7 +311,7 @@ pub fn reveal(app: &AppHandle, file: Option<&str>) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         std::process::Command::new("xdg-open")
-            .arg(&target)
+            .arg(&dir)
             .spawn()
             .map(|_| ())
             .map_err(|e| format!("Could not open the folder: {e}"))
