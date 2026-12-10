@@ -896,8 +896,8 @@ input[type="color"] {
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: var(--space-4);
   padding-top: var(--space-4);
-  /* Tiles keep their own shape in a row instead of being stretched to the tallest. */
-  align-items: start;
+  /* Tiles keep their own shape, centred against a taller neighbour in the same row. */
+  align-items: center;
 }
 
 .card {
@@ -930,13 +930,20 @@ input[type="color"] {
   transform: translateY(-2px) scale(0.995);
 }
 
+/* A portrait tile is narrower than a column: at full width a 2:3 tile is 1.6x as tall as
+   its landscape neighbour and swamps the row. Two thirds of the column makes it exactly as
+   tall as the column is wide, centred against the landscape tiles beside it. */
 .card[data-orientation="portrait"] {
+  width: 66.6667%;
   aspect-ratio: 2 / 3;
+  justify-self: center;
   contain-intrinsic-size: auto 360px;
 }
 
 .card[data-orientation="square"] {
+  width: 80%;
   aspect-ratio: 1 / 1;
+  justify-self: center;
   contain-intrinsic-size: auto 240px;
 }
 

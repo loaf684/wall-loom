@@ -65,8 +65,8 @@ npx @tauri-apps/cli@2 build --bundles nsis
   panel; everything downloaded from now on shows a real thumbnail. The setting and the
   metadata index live in `%APPDATA%\com.wallloom.app\settings.json` and `downloads.json`.
 - **Tiles**: a tile takes the shape of its wallpaper — landscape stays the 16:10 box, a portrait
-  wallpaper gets a 2:3 tile and a square one a square tile, so nothing is cropped into the wrong
-  frame. Rows are as tall as their tallest tile.
+  wallpaper gets a 2:3 tile two thirds as wide as a column, a square one a square tile at 80%,
+  each centred in its cell so a tall tile does not swamp the row.
 - **Sorting**: date added, **hot**, relevance, random, views, favorites, toplist (with range).
 - **Apply**: pick a thumbnail → `Set wallpaper`, or hover the card. The apply style
   (Fill/Fit/Stretch/Center/Tile/Span) is in the toolbar and in the detail panel. The detail

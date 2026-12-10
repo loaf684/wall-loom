@@ -1,6 +1,6 @@
 [package]
 name = "wallloom"
-version = "0.8.3"
+version = "0.8.4"
 description = "WallLoom — lightweight Wallhaven wallpaper browser and applier"
 repository = "https://github.com/loaf684/wall-loom"
 edition = "2021"
