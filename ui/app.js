@@ -15,6 +15,17 @@ const RESOLUTIONS = [
 
 // Ratio presets: every landscape and every portrait ratio Wallhaven accepts.
 const RATIO_GROUPS = {
+  wide: ["16x9", "16x10", "21x9", "32x9", "48x9", "4x3", "5x4", "3x2"],
+  portrait: ["9x16", "10x16", "9x18", "9x21", "9x32", "2x3", "3x4", "4x5"],
+};
+
+/** Wallhaven's own presets are keyword filters, not a list of ratios: `landscape` also
+ *  covers wide ratios its picker does not name, and it is what wallhaven.cc's "All Wide"
+ *  checkbox sends. Sending only the named ratios drops most landscape wallpapers. */
+const RATIO_PRESETS = { wide: "landscape", portrait: "portrait" };
+
+/** What the presets selected before 0.8.2, so a saved filter set keeps its meaning. */
+const LEGACY_RATIO_GROUPS = {
   wide: ["16x9", "16x10", "21x9", "32x9", "4x3", "5x4"],
   portrait: ["9x16", "10x16", "9x21", "9x32", "3x4", "4x5"],
 };
@@ -298,6 +309,22 @@ function setButtonBusy(node, busy, label) {
 
 /* ---------------- filter state ---------------- */
 
+/** Which preset group a named ratio belongs to, if any. */
+function ratioGroupOf(value) {
+  return Object.keys(RATIO_GROUPS).find((name) => RATIO_GROUPS[name].includes(value));
+}
+
+/** The ratios to send. Wallhaven ANDs its keywords with named ratios, so an active preset
+ *  is sent on its own — its chips are lit to show what the keyword covers. */
+function selectedRatios() {
+  const out = new Set(state.selected.ratios);
+  for (const [name, keyword] of Object.entries(RATIO_PRESETS)) {
+    if (!out.has(keyword)) continue;
+    for (const value of RATIO_GROUPS[name]) out.delete(value);
+  }
+  return [...out];
+}
+
 function bits(ids) {
   return ids.map((id) => ($(id).checked ? "1" : "0")).join("");
 }
@@ -319,7 +346,7 @@ function readFilters() {
     topRange: $("toprange").value,
     atleast,
     resolutions: [...state.selected.resolutions],
-    ratios: [...state.selected.ratios],
+    ratios: selectedRatios(),
     colors,
     seed: $("seed").value.trim(),
     apikey: $("apikey").value.trim(),
@@ -342,11 +369,16 @@ function describe(filters, tag = "") {
   if (filters.atleast) parts.push(`≥ ${filters.atleast}`);
   if (filters.resolutions.length) parts.push(filters.resolutions.join(" / "));
   if (filters.ratios.length) {
+    const presets = Object.keys(RATIO_PRESETS).filter((name) => filters.ratios.includes(RATIO_PRESETS[name]));
     const wide = RATIO_GROUPS.wide;
     const portrait = RATIO_GROUPS.portrait;
     const wideAll = wide.every((value) => filters.ratios.includes(value));
     const portraitAll = portrait.every((value) => filters.ratios.includes(value));
-    if (wideAll && portraitAll && filters.ratios.length === wide.length + portrait.length) {
+    if (presets.length === 2) {
+      parts.push("wide + portrait");
+    } else if (presets.length === 1) {
+      parts.push(presets[0]);
+    } else if (wideAll && portraitAll && filters.ratios.length === wide.length + portrait.length) {
       parts.push("wide + portrait");
     } else if (wideAll && filters.ratios.length === wide.length) {
       parts.push("wide");
@@ -1123,8 +1155,9 @@ function stepModal(delta) {
 
 /* ---------------- tags ---------------- */
 
-/** Wallhaven's tag categories that name a person rather than a subject. */
-const PERSON_CATEGORIES = new Set(["people", "models", "artists", "characters", "fictional characters"]);
+/** Wallhaven's tag categories that name a person. `People` is deliberately not here: it
+ *  holds poses and body attributes ("sitting", "pink hair"), not names. */
+const PERSON_CATEGORIES = new Set(["models", "artists", "characters", "fictional characters"]);
 
 function isPersonTag(tag) {
   return PERSON_CATEGORIES.has(String(tag.category || "").trim().toLowerCase());
@@ -1353,6 +1386,7 @@ function restore() {
   $("seed").value = saved.seed || "";
   for (const value of saved.resolutions || []) state.selected.resolutions.add(value);
   for (const value of saved.ratios || []) state.selected.ratios.add(value);
+  migrateRatios();
   for (const value of saved.colors || []) state.selected.colors.add(`#${value.replace("#", "")}`);
 
   try {
@@ -1389,8 +1423,18 @@ function ratioGroup(container) {
     chip.dataset.value = value;
     chip.setAttribute("aria-pressed", String(state.selected.ratios.has(value)));
     chip.addEventListener("click", () => {
-      if (state.selected.ratios.has(value)) state.selected.ratios.delete(value);
-      else state.selected.ratios.add(value);
+      const group = ratioGroupOf(value);
+      if (group && state.selected.ratios.has(RATIO_PRESETS[group])) {
+        // Picking one ratio inside a preset means "not all of them": the preset goes away
+        // and the group narrows to the chip that was clicked.
+        state.selected.ratios.delete(RATIO_PRESETS[group]);
+        for (const other of RATIO_GROUPS[group]) state.selected.ratios.delete(other);
+        state.selected.ratios.add(value);
+      } else if (state.selected.ratios.has(value)) {
+        state.selected.ratios.delete(value);
+      } else {
+        state.selected.ratios.add(value);
+      }
       syncRatioState();
       scheduleSearch();
     });
@@ -1398,16 +1442,30 @@ function ratioGroup(container) {
   }
 }
 
-/** A preset selects its whole group, or clears it when the group is already complete. */
+/** A preset adds Wallhaven's keyword for that group (plus its chips, so the group stays
+ *  visible) and clears both when it is already on. */
 function toggleRatioGroup(name) {
-  const values = RATIO_GROUPS[name];
-  const all = values.every((value) => state.selected.ratios.has(value));
-  for (const value of values) {
-    if (all) state.selected.ratios.delete(value);
+  const keyword = RATIO_PRESETS[name];
+  const on = state.selected.ratios.has(keyword);
+  for (const value of RATIO_GROUPS[name]) {
+    if (on) state.selected.ratios.delete(value);
     else state.selected.ratios.add(value);
   }
+  if (on) state.selected.ratios.delete(keyword);
+  else state.selected.ratios.add(keyword);
   syncRatioState();
   scheduleSearch();
+}
+
+/** A saved set that already had every chip of a group means that group's preset — lit the
+ *  way pressing the preset lights it. */
+function migrateRatios() {
+  for (const [name, values] of Object.entries(RATIO_GROUPS)) {
+    const full = (list) => list.every((value) => state.selected.ratios.has(value));
+    if (!full(values) && !full(LEGACY_RATIO_GROUPS[name])) continue;
+    for (const value of values) state.selected.ratios.add(value);
+    state.selected.ratios.add(RATIO_PRESETS[name]);
+  }
 }
 
 function syncRatioState() {
@@ -1416,9 +1474,10 @@ function syncRatioState() {
   }
   for (const [name, values] of Object.entries(RATIO_GROUPS)) {
     const preset = $(`btn-ratio-${name}`);
+    const on = state.selected.ratios.has(RATIO_PRESETS[name]);
     const selected = values.filter((value) => state.selected.ratios.has(value)).length;
-    preset.setAttribute("aria-pressed", String(selected > 0 && selected === values.length));
-    preset.dataset.partial = String(selected > 0 && selected < values.length);
+    preset.setAttribute("aria-pressed", String(on));
+    preset.dataset.partial = String(!on && selected > 0);
   }
 }
 

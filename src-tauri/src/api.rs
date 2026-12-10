@@ -168,7 +168,12 @@ fn dimension(value: &str) -> Option<String> {
     }
 }
 
+/// Wallhaven takes ratio pairs (`16x9`) and two group keywords: `landscape` covers every
+/// wide ratio, including ones its picker does not name — which is what "All Wide" sends.
 fn ratio(value: &str) -> Option<String> {
+    if value == "landscape" || value == "portrait" {
+        return Some(value.to_string());
+    }
     let (w, h) = value.split_once('x')?;
     let digits = |s: &str| (1..=2).contains(&s.len()) && s.chars().all(|c| c.is_ascii_digit());
     if digits(w) && digits(h) {
@@ -525,6 +530,17 @@ mod tests {
         .unwrap();
         assert_eq!(value(&pairs, "sorting"), Some("hot"));
         assert_eq!(value(&pairs, "topRange"), None);
+    }
+
+    #[test]
+    fn ratio_keywords_pass_and_junk_is_dropped() {
+        // "All Wide" is a keyword filter, not the list of named wide ratios.
+        let pairs = build_query(&Filters {
+            ratios: vec!["landscape".into(), "portrait".into(), "16x9".into(), "bogus".into(), "9".into()],
+            ..filters()
+        })
+        .unwrap();
+        assert_eq!(value(&pairs, "ratios"), Some("landscape,portrait,16x9"));
     }
 
     #[test]

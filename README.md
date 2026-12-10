@@ -45,8 +45,11 @@ npx @tauri-apps/cli@2 build --bundles nsis
 ## Use
 
 - **Filters** (sidebar, collapsible groups): search text, category bits, purity, sorting/order,
-  toplist range, random seed, minimum resolution, exact resolutions, aspect ratios (**All wide**
-  / **All portrait** presets select every landscape or portrait ratio), color match, API key.
+  toplist range, random seed, minimum resolution, exact resolutions, aspect ratios, color match,
+  API key. The ratio chips are Wallhaven's named ratios (`16x9` … `3x2`, `2x3`); the **All wide**
+  / **All portrait** presets send Wallhaven's own `landscape` / `portrait` keywords, exactly like
+  the checkboxes on wallhaven.cc — the named wide ratios alone drop most landscape wallpapers
+  (a 3:2 image is wide, but `3x2` has to be selected for that).
 - **Favorites**: the heart on a tile (or in the detail panel) stores that wallpaper locally,
   metadata included; **Favorites** in the top bar browses them without a network request.
   Wallhaven's API is read-only for favourites, so this list is device-local.
@@ -76,8 +79,10 @@ npx @tauri-apps/cli@2 build --bundles nsis
   cached sweep of the site's public tag listings (13 pages, refreshed weekly into
   `%APPDATA%\com.wallloom.app\tags.json`) plus every tag the API has already returned for a
   wallpaper. If the sweep fails the box stays a plain search field. Tags that name a person
-  (Wallhaven's `People`, `Models`, `Artists`, `Characters` categories) get one violet accent —
-  the tag itself, not the wallpaper's purity, decides it.
+  (Wallhaven's `Models`, `Artists`, `Characters`, `Fictional Characters` categories — not
+  `People`, which holds poses and body attributes) get one violet accent; the tag's own
+  category decides it, never the wallpaper's purity. A listing page only knows the coarse
+  category, so tags the API has returned are upgraded to the real one as they are seen.
 - `Save to Pictures` copies the full-resolution file to `Pictures\Wallhaven`, from the
   network or from an existing download.
 - Filters, style, panel state and API key persist locally (`localStorage`).

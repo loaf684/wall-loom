@@ -8,7 +8,6 @@
 //! runtime is merged in as it is seen, so a user's own niches become suggestible after the
 //! first visit without another request. Every failure is silent: no suggestions, no error.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -65,7 +64,6 @@ struct Stored {
 #[derive(Default)]
 struct Inner {
     entries: Vec<TagEntry>,
-    seen: HashSet<u64>,
     fetched: u64,
     attempted: u64,
     loaded: bool,
@@ -73,16 +71,26 @@ struct Inner {
 }
 
 impl Inner {
-    fn merge(&mut self, tags: impl IntoIterator<Item = TagEntry>) -> bool {
-        let mut added = false;
+    /// Add unseen tags; with `refine`, also take a better category from the API. A tag
+    /// listing only knows the coarse top-level category ("People"), while `/api/v1/w/{id}`
+    /// knows the real one ("Models", "Characters", …).
+    fn merge(&mut self, tags: impl IntoIterator<Item = TagEntry>, refine: bool) -> bool {
+        let mut changed = false;
         for tag in tags {
-            if tag.name.is_empty() || !self.seen.insert(tag.id) {
+            if tag.name.is_empty() {
+                continue;
+            }
+            if let Some(existing) = self.entries.iter_mut().find(|entry| entry.id == tag.id) {
+                if refine && !tag.category.is_empty() && existing.category != tag.category {
+                    existing.category = tag.category;
+                    changed = true;
+                }
                 continue;
             }
             self.entries.push(tag);
-            added = true;
+            changed = true;
         }
-        added
+        changed
     }
 }
 
@@ -123,7 +131,7 @@ impl TagStore {
         if stored.version != VERSION {
             return;
         }
-        inner.merge(stored.tags);
+        inner.merge(stored.tags, false);
         inner.fetched = stored.fetched;
         inner.attempted = stored.attempted;
     }
@@ -164,7 +172,7 @@ impl TagStore {
                 id: tag.id,
                 name: tag.name.clone(),
                 category: tag.category.clone(),
-            }))
+            }), true)
         };
         if added {
             self.save(app, false);
@@ -195,7 +203,7 @@ impl TagStore {
             inner.attempted = now();
             if !fetched.is_empty() {
                 inner.fetched = now();
-                inner.merge(fetched);
+                inner.merge(fetched, false);
             }
             drop(inner);
             self.save(app, false);
