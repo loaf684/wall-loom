@@ -424,10 +424,31 @@ function orientationOf(wallpaper) {
   return ratio < 1 ? "portrait" : "landscape";
 }
 
+/** Wallhaven's `small` and `lg` thumbnails are 16:9 crops of the wallpaper; `original`
+ *  keeps the real aspect (a 3500x4950 portrait comes back as 212x300), which is the only
+ *  source that shows a portrait uncropped. Landscape tiles keep the sharper `lg`. */
+function tileSource(wallpaper) {
+  if (!wallpaper.local && orientationOf(wallpaper) === "portrait" && wallpaper.thumbs.original) {
+    return wallpaper.thumbs.original;
+  }
+  return wallpaper.thumbs.large;
+}
+
+/** The wallpaper's own aspect ratio as a CSS value: a portrait tile follows it exactly, so
+ *  a 3:4 wallpaper is not cropped into a 2:3 frame. */
+function tileRatio(wallpaper) {
+  const [rw, rh] = String(wallpaper.resolution || "").split("x").map(Number);
+  const w = Number(wallpaper.dimension_x) || rw;
+  const h = Number(wallpaper.dimension_y) || rh;
+  return w && h ? `${w} / ${h}` : "";
+}
+
 function cardFor(wallpaper, index, position) {
   const card = el("article", "card");
   card.dataset.purity = wallpaper.purity;
   card.dataset.orientation = orientationOf(wallpaper);
+  const ratio = tileRatio(wallpaper);
+  if (ratio) card.style.setProperty("--tile-ratio", ratio);
   card.tabIndex = 0;
   card.style.setProperty("--stagger", String(position));
 
@@ -435,7 +456,7 @@ function cardFor(wallpaper, index, position) {
   img.loading = "lazy";
   img.decoding = "async";
   img.alt = `${wallpaper.category} wallpaper ${wallpaper.id}, ${wallpaper.resolution}, ${wallpaper.purity}`;
-  img.src = wallpaper.thumbs.large;
+  img.src = tileSource(wallpaper);
   img.addEventListener(
     "error",
     () => {
@@ -700,6 +721,8 @@ function downloadCard(entry, index) {
   const card = el("article", "card card-file");
   card.dataset.purity = entry.purity || "";
   card.dataset.orientation = orientationOf(wallpaper);
+  const ratio = tileRatio(wallpaper);
+  if (ratio) card.style.setProperty("--tile-ratio", ratio);
   card.dataset.selected = String(state.selection.has(entry.file));
   card.tabIndex = 0;
   card.style.setProperty("--stagger", String(index % 9));
@@ -709,6 +732,7 @@ function downloadCard(entry, index) {
   img.loading = "lazy";
   img.decoding = "async";
   img.alt = `${entry.id} wallpaper file, ${entry.resolution || "resolution unknown"}, ${formatBytes(entry.bytes)}`;
+  // A local file's `original` is the full-size image; the recorded thumbnail is the tile source.
   img.src = wallpaper.thumbs.large;
   img.addEventListener(
     "error",

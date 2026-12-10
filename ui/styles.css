@@ -935,7 +935,8 @@ input[type="color"] {
    tall as the column is wide, centred against the landscape tiles beside it. */
 .card[data-orientation="portrait"] {
   width: 66.6667%;
-  aspect-ratio: 2 / 3;
+  /* The wallpaper's own ratio: a 3:4 portrait is not cropped into a 2:3 frame. */
+  aspect-ratio: var(--tile-ratio, 2 / 3);
   justify-self: center;
   contain-intrinsic-size: auto 360px;
 }

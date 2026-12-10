@@ -65,8 +65,10 @@ npx @tauri-apps/cli@2 build --bundles nsis
   panel; everything downloaded from now on shows a real thumbnail. The setting and the
   metadata index live in `%APPDATA%\com.wallloom.app\settings.json` and `downloads.json`.
 - **Tiles**: a tile takes the shape of its wallpaper — landscape stays the 16:10 box, a portrait
-  wallpaper gets a 2:3 tile two thirds as wide as a column, a square one a square tile at 80%,
-  each centred in its cell so a tall tile does not swamp the row.
+  wallpaper gets a tile two thirds as wide as a column in the wallpaper's own ratio, a square one
+  a square tile at 80%, each centred in its cell so a tall tile does not swamp the row. Portrait
+  tiles load Wallhaven's `thumbs.original` rather than the `lg` thumbnail: `small`/`lg` are 16:9
+  crops of the wallpaper and would zoom a portrait, while `original` keeps the real aspect.
 - **Sorting**: date added, **hot**, relevance, random, views, favorites, toplist (with range).
 - **Apply**: pick a thumbnail → `Set wallpaper`, or hover the card. The apply style
   (Fill/Fit/Stretch/Center/Tile/Span) is in the toolbar and in the detail panel. The detail
