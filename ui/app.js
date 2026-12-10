@@ -625,6 +625,7 @@ function toggleFavorite(wallpaper) {
 
 function renderFavorites() {
   state.view = "favorites";
+  navCommit();
   $("btn-favorites").setAttribute("aria-pressed", "true");
   $("btn-downloads").setAttribute("aria-pressed", "false");
   $("downloads-bar").hidden = true;
@@ -844,6 +845,7 @@ async function removeDownloads(files) {
 
 async function renderDownloads() {
   state.view = "downloads";
+  navCommit();
   state.selection.clear();
   $("btn-downloads").setAttribute("aria-pressed", "true");
   $("btn-favorites").setAttribute("aria-pressed", "false");
@@ -962,6 +964,7 @@ async function run({ reset = false } = {}) {
     if (!reset) return;
     // Any search leaves the favorites or downloads list.
     state.view = "search";
+    navCommit();
     $("btn-favorites").setAttribute("aria-pressed", "false");
     $("btn-downloads").setAttribute("aria-pressed", "false");
     $("downloads-bar").hidden = true;
@@ -998,6 +1001,8 @@ async function run({ reset = false } = {}) {
     renderStatus({ ...filters, seed: $("seed").value.trim() });
     persist();
     if (reset) {
+      // A new search is a navigation step: back returns to the search before it.
+      navCommit();
       const tag = tagLabel(filters);
       announce(
         state.total > 0
@@ -1088,11 +1093,77 @@ async function saveWallpaper(wallpaper, trigger) {
   }
 }
 
+/* ---------------- history (back / forward) ---------------- */
+
+// WebView2 turns the mouse's side buttons (and Alt+Left/Right) into real history
+// navigation and fires `popstate` for it, so the app mirrors its own navigation into
+// history and restores from there. Listening for the side buttons as mouse events would
+// double-step: the page receives both `mouseup` button 3/4 *and* the navigation.
+const nav = { restoring: false };
+
+/** What a history entry has to remember to put the app back where it was: the view, the
+ *  wallpaper whose panel is open, and the search text — so a tag search is one press away
+ *  from the search it came from. Filters (purity, sorting, …) are not part of it. */
+function navState() {
+  const current = state.modalIndex >= 0 ? state.items[state.modalIndex] : null;
+  return {
+    view: state.view,
+    modal: current ? current.id : "",
+    query: $("q").value.trim(),
+  };
+}
+
+/** Record the state just moved to, so back/forward can return to it. */
+function navCommit() {
+  if (nav.restoring) return;
+  const next = navState();
+  const current = history.state;
+  if (
+    current &&
+    current.view === next.view &&
+    current.modal === next.modal &&
+    current.query === next.query
+  ) {
+    return;
+  }
+  history.pushState(next, "", location.href);
+}
+
+async function navRestore(entry) {
+  const target = entry && typeof entry === "object" ? entry : { view: "search", modal: "", query: "" };
+  nav.restoring = true;
+  try {
+    // A different search text means that search has to run again (the API pages are cached).
+    const query = typeof target.query === "string" ? target.query : "";
+    if ($("q").value.trim() !== query) {
+      $("q").value = query;
+      await run({ reset: true });
+    }
+    if (target.view === "downloads") {
+      if (state.view !== "downloads") await renderDownloads();
+    } else if (target.view === "favorites") {
+      if (state.view !== "favorites") await renderFavorites();
+    } else if (state.view !== "search") {
+      await run({ reset: true });
+    }
+    // A history entry knows which wallpaper was open; reopening needs it in the grid.
+    const index = target.modal ? state.items.findIndex((item) => item.id === target.modal) : -1;
+    if (index >= 0) {
+      if (state.modalIndex !== index) openModal(index);
+    } else {
+      closeModal({ restoreFocus: false });
+    }
+  } finally {
+    nav.restoring = false;
+  }
+}
+
 /* ---------------- modal ---------------- */
 
 function openModal(index) {
   const wallpaper = state.items[index];
   if (!wallpaper) return;
+  const wasClosed = state.modalIndex < 0;
   const modal = $("modal");
   if (state.closeTimer) {
     clearTimeout(state.closeTimer);
@@ -1155,6 +1226,7 @@ function openModal(index) {
   // Focus moves into the dialog on open (WAI-ARIA APG dialog pattern); the background is
   // inert, so Tab stays inside until it closes.
   $("m-apply").focus();
+  if (wasClosed) navCommit();
 }
 
 function closeModal({ restoreFocus = true } = {}) {
@@ -1171,6 +1243,7 @@ function closeModal({ restoreFocus = true } = {}) {
       state.modalOpener.focus();
     }
     state.modalOpener = null;
+    if (restoreFocus) navCommit();
   };
   if (reducedMotion()) {
     finish();
@@ -1723,6 +1796,13 @@ function wire() {
   });
   $("q").addEventListener("blur", () => closeSuggestions());
 
+  // The first entry describes where the app starts, so a back from the first
+  // navigation lands on the grid rather than on an unknown state.
+  history.replaceState(navState(), "", location.href);
+  window.addEventListener("popstate", (event) => {
+    navRestore(event.state);
+  });
+
   $("color-on").addEventListener("change", () => scheduleSearch(0));
   $("color").addEventListener("change", () => {
     if (!$("color-on").checked) $("color-on").checked = true;
@@ -1780,7 +1860,8 @@ function wire() {
       $("q").focus();
       $("q").select();
     }
-    if (!$("modal").hidden && !typing) {
+    // Alt+Left/Right is WebView2's own back/forward; leave it alone here.
+    if (!$("modal").hidden && !typing && !event.altKey) {
       if (event.key === "ArrowUp" || event.key === "ArrowLeft") stepModal(-1);
       if (event.key === "ArrowDown" || event.key === "ArrowRight") stepModal(1);
     }

@@ -75,6 +75,11 @@ each tag opens that tag's exact `id:<n>` feed; tags that name a person — `Mode
 `Characters`, `Fictional Characters` — wear one violet accent. Typing in the search box
 suggests tag names from a cached dictionary and jumps straight to the tag on Enter.
 
+**Back and forward** — the app mirrors its own navigation into the webview's history, so the
+mouse's side buttons and `Alt`+`←` / `Alt`+`→` behave like a browser's: opening a wallpaper, a
+tag click (which is a search), and switching between search, favorites and downloads are all
+steps you can walk back and forward through, panel included.
+
 **Window and updates** — size, position and maximized state are restored on launch. The
 sidebar footer shows the version and whether this copy is `installed` or `portable`, checks
 the signed release feed at launch, and offers *Install & restart* when a newer build exists.
@@ -123,6 +128,7 @@ keep that to your own clone, and rotate any key that has been pushed to a public
 | `Enter` / `Space` on a focused tile | open the detail panel |
 | `←` / `→` or `↑` / `↓` (panel) | previous / next wallpaper |
 | `Esc` | close the panel; focus returns to the tile you opened |
+| mouse back / forward, `Alt`+`←` / `Alt`+`→` | walk the app's history: the search a tag click came from, the panel that was open, the view you switched from |
 
 The suggestion list follows the ARIA combobox pattern (`role="listbox"`, `aria-expanded`,
 `aria-activedescendant`); the panel is a modal dialog with the background marked `inert`.

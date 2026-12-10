@@ -4,6 +4,14 @@ Every entry is a published release; the matching signed artifacts and `latest.js
 [releases page](https://github.com/loaf684/wall-loom/releases). Older installs update themselves
 from that feed, so a version is only ever added here once it is signed and uploaded.
 
+## 0.8.8 — 2026-12-10
+
+- The mouse's back/forward side buttons (and `Alt`+`←` / `Alt`+`→`) navigate the app: opening
+  a wallpaper, clicking a tag — a tag click is a search — and switching views are steps you can
+  walk back and forward through, with the panel reopening where it was. Implemented through the
+  webview's own history, because WebView2 turns the side buttons into history navigation itself
+  (and the page also receives mouse events for them, so a second handler would double-step).
+
 ## 0.8.7 — 2026-12-10
 
 - Every tile takes the wallpaper's own aspect ratio, landscape included: a 2.35:1 or 3:2
