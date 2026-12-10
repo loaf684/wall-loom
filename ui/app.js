@@ -412,9 +412,22 @@ function resetGrid() {
   }
 }
 
+/** The shape of a tile. Wallpapers are not all landscape, and a fixed 16:10 box crops
+ *  portrait art to a sliver, so each tile follows its own wallpaper. */
+function orientationOf(wallpaper) {
+  const [rw, rh] = String(wallpaper.resolution || "").split("x").map(Number);
+  const w = Number(wallpaper.dimension_x) || rw;
+  const h = Number(wallpaper.dimension_y) || rh;
+  const ratio = w && h ? w / h : Number(wallpaper.ratio);
+  if (!Number.isFinite(ratio) || !ratio) return "landscape";
+  if (Math.abs(ratio - 1) < 0.05) return "square";
+  return ratio < 1 ? "portrait" : "landscape";
+}
+
 function cardFor(wallpaper, index, position) {
   const card = el("article", "card");
   card.dataset.purity = wallpaper.purity;
+  card.dataset.orientation = orientationOf(wallpaper);
   card.tabIndex = 0;
   card.style.setProperty("--stagger", String(position));
 
@@ -686,6 +699,7 @@ function downloadCard(entry, index) {
   const wallpaper = state.items[index];
   const card = el("article", "card card-file");
   card.dataset.purity = entry.purity || "";
+  card.dataset.orientation = orientationOf(wallpaper);
   card.dataset.selected = String(state.selection.has(entry.file));
   card.tabIndex = 0;
   card.style.setProperty("--stagger", String(index % 9));

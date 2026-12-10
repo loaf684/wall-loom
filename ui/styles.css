@@ -896,10 +896,13 @@ input[type="color"] {
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: var(--space-4);
   padding-top: var(--space-4);
+  /* Tiles keep their own shape in a row instead of being stretched to the tallest. */
+  align-items: start;
 }
 
 .card {
   position: relative;
+  /* Landscape (the default), portrait and square tiles, per the wallpaper itself. */
   aspect-ratio: 16 / 10;
   overflow: hidden;
   background: var(--color-card);
@@ -925,6 +928,16 @@ input[type="color"] {
 
 .card:active {
   transform: translateY(-2px) scale(0.995);
+}
+
+.card[data-orientation="portrait"] {
+  aspect-ratio: 2 / 3;
+  contain-intrinsic-size: auto 360px;
+}
+
+.card[data-orientation="square"] {
+  aspect-ratio: 1 / 1;
+  contain-intrinsic-size: auto 240px;
 }
 
 .card img {
