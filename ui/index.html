@@ -91,7 +91,9 @@
         <label class="sr-only" for="q">Search wallpapers</label>
         <span class="search-field">
           <svg class="icon icon-sm" aria-hidden="true"><use href="#i-search" /></svg>
-          <input id="q" type="search" placeholder="Search Wallhaven…  ( / )" />
+          <input id="q" type="search" placeholder="Search Wallhaven…  ( / )" role="combobox"
+            aria-expanded="false" aria-autocomplete="list" aria-controls="tag-suggest" />
+          <ul class="suggest" id="tag-suggest" role="listbox" aria-label="Tag suggestions" hidden></ul>
         </span>
         <button class="btn" type="submit">
           <svg class="icon icon-sm" aria-hidden="true"><use href="#i-search" /></svg>

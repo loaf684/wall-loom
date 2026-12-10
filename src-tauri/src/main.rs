@@ -2,6 +2,7 @@
 
 mod api;
 mod downloads;
+mod tags;
 mod wallpaper;
 
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use tauri::{AppHandle, Manager, State};
 
 struct AppState {
     api: ApiClient,
+    tags: tags::TagStore,
 }
 
 #[tauri::command]
@@ -25,11 +27,25 @@ async fn search(
 /// Tags for one wallpaper: the search listing has none, so the detail panel asks here.
 #[tauri::command]
 async fn wallpaper_tags(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: String,
     apikey: Option<String>,
 ) -> Result<Vec<api::Tag>, String> {
-    state.api.tags(&id, apikey.as_deref().unwrap_or_default()).await
+    let tags = state.api.tags(&id, apikey.as_deref().unwrap_or_default()).await?;
+    // Keep what we learned: the next search box suggestion can offer this tag.
+    state.tags.observe(&app, &tags);
+    Ok(tags)
+}
+
+/// Tag names for the search box. Wallhaven's API has no tag search, so this is a cached
+/// sweep of its tag listings plus everything the API has told us so far.
+#[tauri::command]
+async fn tag_dictionary(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<tags::TagEntry>, String> {
+    Ok(state.tags.dictionary(&app, state.api.http()).await)
 }
 
 /// Download (once) into the download folder, remember what it is, then set it as the
@@ -175,7 +191,7 @@ fn opener(url: &str) -> Result<(), String> {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
@@ -186,10 +202,12 @@ fn main() {
         })
         .manage(AppState {
             api: ApiClient::new(),
+            tags: tags::TagStore::new(),
         })
         .invoke_handler(tauri::generate_handler![
             search,
             wallpaper_tags,
+            tag_dictionary,
             apply_wallpaper,
             apply_download,
             save_wallpaper,
@@ -204,6 +222,13 @@ fn main() {
             downloads_delete_many,
             downloads_reveal
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to run WallLoom");
+        .build(tauri::generate_context!())
+        .expect("failed to build WallLoom");
+
+    app.run(|handle, event| {
+        // Tags learned while browsing live in memory between sweeps; keep them for next time.
+        if let tauri::RunEvent::Exit = event {
+            handle.state::<AppState>().tags.flush(handle);
+        }
+    });
 }

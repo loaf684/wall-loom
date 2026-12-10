@@ -81,6 +81,8 @@
   /* Purity on a tile is a border; SFW keeps the plain card border. */
   --purity-sketchy: #fbbf24;
   --purity-nsfw: var(--color-destructive);
+  /* Tags that name a person (artist, character, model) — one accent, not the purity pair. */
+  --tag-person: #a78bfa;
   --color-border: #334155;
   --color-border-control: #556680;
   --color-ring: #ffffff;
@@ -333,6 +335,49 @@ summary:focus-visible,
 
 .search-field input::placeholder {
   color: var(--color-muted-foreground);
+}
+
+/* Tag suggestions: a listbox under the search input (ARIA combobox pattern). */
+.suggest {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  right: 0;
+  left: 0;
+  z-index: var(--z-modal);
+  max-height: 264px;
+  margin: 0;
+  padding: var(--space-1);
+  overflow-y: auto;
+  background: var(--color-card);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 55%);
+  list-style: none;
+}
+
+.suggest-item {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.suggest-item[aria-selected="true"],
+.suggest-item:hover {
+  background: var(--color-secondary);
+}
+
+.suggest-name {
+  color: var(--color-foreground);
+  font-size: var(--text-sm);
+}
+
+.suggest-cat {
+  margin-left: auto;
+  color: var(--color-muted-foreground);
+  font-size: var(--text-xs);
 }
 
 .topbar-actions {
@@ -1254,6 +1299,17 @@ input[type="color"] {
 
 .tag-list .chip {
   font-family: var(--font-body);
+}
+
+/* A tag that names a person — artist, character, model — wears one accent colour. */
+.tag-list .chip[data-person="true"] {
+  background: rgb(167 139 250 / 12%);
+  border-color: var(--tag-person);
+  color: var(--color-foreground);
+}
+
+.suggest-item[data-person="true"] {
+  box-shadow: inset 3px 0 0 var(--tag-person);
 }
 
 /* Two aligned columns beat a ragged wrap of uneven buttons. */

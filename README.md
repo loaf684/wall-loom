@@ -70,6 +70,14 @@ npx @tauri-apps/cli@2 build --bundles nsis
   so it is one cached `api/v1/w/{id}` request per wallpaper. Clicking a tag runs that tag's
   exact `id:<n>` search (the same query wallhaven.cc's own tag pages use), and the filter note
   shows the resolved tag name instead of the raw query.
+- **Search suggestions**: typing a tag name in the search box lists matching tags (name and
+  category); Enter on the highlighted one — or a click — jumps straight to that tag's `id:<n>`
+  feed. Wallhaven's API has no tag search (`/api/v1/tags` is a 404), so the names come from a
+  cached sweep of the site's public tag listings (13 pages, refreshed weekly into
+  `%APPDATA%\com.wallloom.app\tags.json`) plus every tag the API has already returned for a
+  wallpaper. If the sweep fails the box stays a plain search field. Tags that name a person
+  (Wallhaven's `People`, `Models`, `Artists`, `Characters` categories) get one violet accent —
+  the tag itself, not the wallpaper's purity, decides it.
 - `Save to Pictures` copies the full-resolution file to `Pictures\Wallhaven`, from the
   network or from an existing download.
 - Filters, style, panel state and API key persist locally (`localStorage`).
@@ -122,7 +130,8 @@ inline SVG in `ui/index.html`.
 src-tauri/src/api.rs        Wallhaven client: filter validation, query building, page/tag caches, throttle
 src-tauri/src/wallpaper.rs  download + registry style (WallpaperStyle/TileWallpaper) + SystemParametersInfoW
 src-tauri/src/downloads.rs  download folder (configurable + resettable), on-disk listing, delete/reveal, metadata index
-src-tauri/src/main.rs       Tauri commands: search, wallpaper_tags, apply_wallpaper, apply_download,
+src-tauri/src/tags.rs       tag suggestions: weekly sweep of the site's tag listings, cached in tags.json
+src-tauri/src/main.rs       Tauri commands: search, wallpaper_tags, tag_dictionary, apply_wallpaper, apply_download,
                             save_wallpaper, downloads_*, open_url, app_version, build_kind
 src-tauri/capabilities/     window permissions (core defaults + updater + dialog)
 src-tauri/icons/            app icon set (PNG + ICO)

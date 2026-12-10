@@ -83,6 +83,10 @@ const state = {
   // Tags are immutable per wallpaper, so one fetch per id is enough.
   tags: new Map(),
   tagToken: 0,
+  // Search-box tag suggestions: the dictionary, and the open listbox state.
+  tagBook: null,
+  tagBookPending: false,
+  suggest: { items: [], active: -1 },
 };
 
 /* ---------------- helpers ---------------- */
@@ -1119,6 +1123,13 @@ function stepModal(delta) {
 
 /* ---------------- tags ---------------- */
 
+/** Wallhaven's tag categories that name a person rather than a subject. */
+const PERSON_CATEGORIES = new Set(["people", "models", "artists", "characters", "fictional characters"]);
+
+function isPersonTag(tag) {
+  return PERSON_CATEGORIES.has(String(tag.category || "").trim().toLowerCase());
+}
+
 /** Wallhaven short ids are six alphanumerics; a legacy download's file name is not one. */
 function looksLikeId(id) {
   return /^[a-z0-9]{6}$/i.test(id);
@@ -1127,6 +1138,7 @@ function looksLikeId(id) {
 function tagChip(tag) {
   const chip = el("button", "chip", tag.name);
   chip.type = "button";
+  if (isPersonTag(tag)) chip.dataset.person = "true";
   const detail = [tag.category, tag.purity].filter(Boolean).join(" · ");
   chip.title = `Search wallpapers tagged “${tag.name}”${detail ? ` — ${detail}` : ""}`;
   chip.setAttribute("aria-label", `Search wallpapers tagged ${tag.name}`);
@@ -1177,6 +1189,121 @@ function paintTags(tags, token) {
   if (token !== state.tagToken) return;
   $("m-tag-block").hidden = false;
   $("m-tags").replaceChildren(...tags.map(tagChip));
+}
+
+/* ---------------- tag suggestions ---------------- */
+
+/** The typed text counts as a tag name only while it has no search operators in it. */
+function suggestionQuery() {
+  const text = $("q").value.trim().toLowerCase();
+  if (text.length < 2 || /[:\-+@]/.test(text)) return "";
+  return text;
+}
+
+/** Tag names for the search box. One request per week, then instant from the page's copy. */
+async function ensureTagBook() {
+  if (state.tagBook) return state.tagBook;
+  if (state.tagBookPending) return null;
+  state.tagBookPending = true;
+  try {
+    state.tagBook = await invoke("tag_dictionary");
+  } catch {
+    // No dictionary is not an error: the box stays a plain search field.
+    state.tagBook = [];
+  } finally {
+    state.tagBookPending = false;
+  }
+  // Text typed while the dictionary was in flight deserves its suggestions too.
+  if (suggestionQuery()) updateSuggestions();
+  return state.tagBook;
+}
+
+async function updateSuggestions() {
+  const needle = suggestionQuery();
+  if (!needle) return closeSuggestions();
+  const book = state.tagBook || (await ensureTagBook());
+  // The first dictionary load waits on the network; the text may have moved on.
+  if (!book || !book.length || suggestionQuery() !== needle) return closeSuggestions();
+
+  // Prefix matches first, then the rest, each in the dictionary's own (most-listed) order.
+  const starts = [];
+  const inside = [];
+  for (const tag of book) {
+    const name = tag.name.toLowerCase();
+    if (name.startsWith(needle)) starts.push(tag);
+    else if (name.includes(needle)) inside.push(tag);
+  }
+  renderSuggestions(starts.concat(inside).slice(0, 8));
+}
+
+function renderSuggestions(items) {
+  const list = $("tag-suggest");
+  state.suggest.items = items;
+  state.suggest.active = -1;
+  if (!items.length) {
+    list.hidden = true;
+    list.replaceChildren();
+    $("q").setAttribute("aria-expanded", "false");
+    $("q").removeAttribute("aria-activedescendant");
+    return;
+  }
+  list.replaceChildren(
+    ...items.map((tag, index) => {
+      const item = el("li", "suggest-item");
+      item.id = `tag-suggest-${index}`;
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", "false");
+      if (isPersonTag(tag)) item.dataset.person = "true";
+      item.append(el("span", "suggest-name", tag.name), el("span", "suggest-cat", tag.category || ""));
+      // mousedown, so the click lands before the input's blur closes the list.
+      item.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        pickSuggestion(index);
+      });
+      return item;
+    })
+  );
+  list.hidden = false;
+  $("q").setAttribute("aria-expanded", "true");
+}
+
+function moveSuggestion(delta) {
+  const { items } = state.suggest;
+  if (!items.length) return;
+  const next = (state.suggest.active + delta + items.length + 1) % (items.length + 1);
+  state.suggest.active = next > items.length - 1 ? -1 : next;
+  const list = $("tag-suggest");
+  [...list.children].forEach((item, index) => {
+    item.setAttribute("aria-selected", String(index === state.suggest.active));
+  });
+  if (state.suggest.active < 0) {
+    $("q").removeAttribute("aria-activedescendant");
+    return;
+  }
+  const active = list.children[state.suggest.active];
+  $("q").setAttribute("aria-activedescendant", active.id);
+  active.scrollIntoView({ block: "nearest" });
+}
+
+/** A suggestion is an exact tag search, the same query the tag chips run. */
+function pickSuggestion(index) {
+  const tag = state.suggest.items[index];
+  closeSuggestions();
+  if (!tag) return;
+  $("q").value = `id:${tag.id}`;
+  run({ reset: true });
+}
+
+function closeSuggestions() {
+  const list = $("tag-suggest");
+  state.suggest.items = [];
+  state.suggest.active = -1;
+  $("q").setAttribute("aria-expanded", "false");
+  $("q").removeAttribute("aria-activedescendant");
+  if (!list.hidden) {
+    list.hidden = true;
+    list.replaceChildren();
+  }
 }
 
 /* ---------------- persistence ---------------- */
@@ -1364,6 +1491,7 @@ function resetFilters() {
 function wire() {
   $("search-form").addEventListener("submit", (event) => {
     event.preventDefault();
+    closeSuggestions();
     run({ reset: true });
   });
 
@@ -1473,7 +1601,29 @@ function wire() {
     scheduleSearch(600);
   });
 
-  $("q").addEventListener("input", () => scheduleSearch(600));
+  $("q").addEventListener("input", () => {
+    scheduleSearch(600);
+    updateSuggestions();
+  });
+
+  // Combobox keys: the list owns Up/Down/Enter only while it is open.
+  $("q").addEventListener("keydown", (event) => {
+    if ($("tag-suggest").hidden) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      moveSuggestion(event.key === "ArrowDown" ? 1 : -1);
+    } else if (event.key === "Enter") {
+      if (state.suggest.active >= 0) {
+        event.preventDefault();
+        pickSuggestion(state.suggest.active);
+      } else {
+        closeSuggestions();
+      }
+    } else if (event.key === "Escape") {
+      closeSuggestions();
+    }
+  });
+  $("q").addEventListener("blur", () => closeSuggestions());
 
   $("color-on").addEventListener("change", () => scheduleSearch(0));
   $("color").addEventListener("change", () => {
@@ -1544,6 +1694,8 @@ function wire() {
     },
     { rootMargin: "700px" }
   );
+  // The tag dictionary is one sweep per week; warming it up makes typing instant.
+  ensureTagBook();
   observer.observe($("loadmore"));
 }
 
