@@ -1,6 +1,7 @@
 # WallLoom
 
 [![release](https://img.shields.io/github/v/release/loaf684/wall-loom?label=release)](https://github.com/loaf684/wall-loom/releases)
+[![CI](https://github.com/loaf684/wall-loom/actions/workflows/ci.yml/badge.svg)](https://github.com/loaf684/wall-loom/actions/workflows/ci.yml)
 [![license](https://img.shields.io/github/license/loaf684/wall-loom)](LICENSE)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6)
 ![tauri](https://img.shields.io/badge/Tauri-2-24C8DB)
@@ -180,10 +181,14 @@ flowchart LR
 
 ```sh
 cd src-tauri
-cargo test          # 15 unit tests: query building, purity/key gating, path guards, tag parsing
+cargo test                              # 15 unit tests
 cargo fmt --check
-cargo clippy --all-targets
+cargo clippy --all-targets -- -D warnings
 ```
+
+These are the three checks CI runs (`.github/workflows/ci.yml`) on every push, plus
+`node --check ui/app.js` for the UI. `cargo test` covers query building, purity/API-key gating,
+the style registry values, the download-folder path guards and tag-listing parsing.
 
 ```sh
 node --check ui/app.js   # the UI has no build step; this is the syntax check
