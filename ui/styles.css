@@ -902,8 +902,8 @@ input[type="color"] {
 
 .card {
   position: relative;
-  /* Landscape (the default), portrait and square tiles, per the wallpaper itself. */
-  aspect-ratio: 16 / 10;
+  /* Every tile takes the wallpaper's own shape; only the width is a rule per orientation. */
+  aspect-ratio: var(--tile-ratio, 16 / 10);
   overflow: hidden;
   background: var(--color-card);
   border: 1px solid var(--color-border);
@@ -914,7 +914,7 @@ input[type="color"] {
   scroll-margin-top: calc(var(--topbar) + var(--space-4));
   /* Skip layout/paint for off-screen tiles: most of the virtualisation win for free. */
   content-visibility: auto;
-  contain-intrinsic-size: auto 150px;
+  contain-intrinsic-size: auto 200px;
   animation: card-in var(--dur-enter) var(--ease-out) backwards;
   animation-delay: calc(min(var(--stagger, 0), 8) * 35ms);
   transition: border-color var(--dur-base) var(--ease-out),
@@ -934,16 +934,15 @@ input[type="color"] {
    its landscape neighbour and swamps the row. Two thirds of the column makes it exactly as
    tall as the column is wide, centred against the landscape tiles beside it. */
 .card[data-orientation="portrait"] {
+  /* A full-width portrait tile stands 1.6x as tall as the landscape tile beside it and
+     swamps the row; two thirds of a column puts it level with its neighbours. */
   width: 66.6667%;
-  /* The wallpaper's own ratio: a 3:4 portrait is not cropped into a 2:3 frame. */
-  aspect-ratio: var(--tile-ratio, 2 / 3);
   justify-self: center;
   contain-intrinsic-size: auto 360px;
 }
 
 .card[data-orientation="square"] {
   width: 80%;
-  aspect-ratio: 1 / 1;
   justify-self: center;
   contain-intrinsic-size: auto 240px;
 }

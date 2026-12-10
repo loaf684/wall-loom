@@ -425,13 +425,14 @@ function orientationOf(wallpaper) {
 }
 
 /** Wallhaven's `small` and `lg` thumbnails are 16:9 crops of the wallpaper; `original`
- *  keeps the real aspect (a 3500x4950 portrait comes back as 212x300), which is the only
- *  source that shows a portrait uncropped. Landscape tiles keep the sharper `lg`. */
+ *  keeps the real aspect (a 3500x4950 portrait comes back as 212x300, a 3840x2160 landscape
+ *  as 300x169), so it is the only source that shows a tile uncropped — which matters now
+ *  that every tile takes its wallpaper's own shape. */
 function tileSource(wallpaper) {
-  if (!wallpaper.local && orientationOf(wallpaper) === "portrait" && wallpaper.thumbs.original) {
-    return wallpaper.thumbs.original;
-  }
-  return wallpaper.thumbs.large;
+  // A local download's `original` is the full-size file on disk; its recorded thumbnail is
+  // the tile source, and decoding a 7 MB image per tile is what this view avoids.
+  if (wallpaper.local) return wallpaper.thumbs.large;
+  return wallpaper.thumbs.original || wallpaper.thumbs.large;
 }
 
 /** The wallpaper's own aspect ratio as a CSS value: a portrait tile follows it exactly, so
