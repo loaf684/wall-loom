@@ -4,17 +4,6 @@ Every entry is a published release; the matching signed artifacts and `latest.js
 [releases page](https://github.com/loaf684/wall-loom/releases). Older installs update themselves
 from that feed, so a version is only ever added here once it is signed and uploaded.
 
-## 0.8.9 — 2026-12-10
-
-- The detail preview can no longer end up stuck on the 432 px thumbnail: the full-resolution
-  image is loaded in a detached element gated by a per-open token, so a failed or superseded
-  load from a wallpaper you stepped away from cannot downgrade the one on screen — that is what
-  made some previews render soft.
-- The thumbnail appears immediately and the full image swaps in when decoded, so the pane is
-  never blank while a multi-megabyte original loads.
-- A genuinely unreachable full-size image is retried twice with a backoff, then reported:
-  *Full-size image unavailable — showing the thumbnail*.
-
 ## 0.8.8 — 2026-12-10
 
 - The mouse's back/forward side buttons (and `Alt`+`←` / `Alt`+`→`) navigate the app: opening

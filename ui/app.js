@@ -94,8 +94,6 @@ const state = {
   // Tags are immutable per wallpaper, so one fetch per id is enough.
   tags: new Map(),
   tagToken: 0,
-  // Which panel preview is allowed to paint: stale loads are dropped by token.
-  previewToken: 0,
   // Search-box tag suggestions: the dictionary, and the open listbox state.
   tagBook: null,
   tagBookPending: false,
@@ -676,46 +674,6 @@ function previewSrc(wallpaper) {
   return wallpaper.path || wallpaper.thumbs.original;
 }
 
-/** The panel preview. The thumbnail appears at once so the pane is never blank, and the
- *  full-resolution image swaps in when it has actually decoded.
- *
- *  The full image is loaded in a detached element on purpose: a load that fails or is
- *  superseded while stepping used to fire on the visible image and silently downgrade
- *  whatever wallpaper was open by then to the 432 px thumbnail. A real failure is retried
- *  (twice, backing off) and only then reported, with the thumbnail left on screen. */
-function loadPreview(wallpaper, token) {
-  const preview = $("m-img");
-  const thumb = wallpaper.thumbs.large;
-  const full = previewSrc(wallpaper);
-  preview.onerror = null;
-  preview.src = thumb || full;
-  preview.alt = `${wallpaper.category} wallpaper ${wallpaper.id}, ${wallpaper.resolution}`;
-  if (!full || full === thumb) return;
-
-  let attempt = 0;
-  const loadFull = () => {
-    const image = new Image();
-    image.decoding = "async";
-    image.onload = () => {
-      if (token !== state.previewToken) return;
-      preview.onerror = null;
-      preview.src = full;
-      $("m-status").textContent = "";
-    };
-    image.onerror = () => {
-      if (token !== state.previewToken) return;
-      attempt += 1;
-      if (attempt <= 2) {
-        setTimeout(loadFull, 700 * attempt);
-        return;
-      }
-      $("m-status").textContent = "Full-size image unavailable — showing the thumbnail";
-    };
-    image.src = full;
-  };
-  loadFull();
-}
-
 function formatDate(ms) {
   if (!ms) return "—";
   return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -1217,7 +1175,16 @@ function openModal(index) {
   modal.classList.remove("is-closing");
   for (const node of document.querySelectorAll(".topbar, .shell, .skip-link")) node.inert = true;
 
-  loadPreview(wallpaper, (state.previewToken += 1));
+  // The preview opens on the full-resolution image, not a thumbnail: stepping through the
+  // panel is one full-size request per wallpaper. A failed load falls back to the thumb.
+  const preview = $("m-img");
+  preview.onerror = () => {
+    const thumb = wallpaper.thumbs.large;
+    if (thumb && preview.getAttribute("src") !== thumb) preview.src = thumb;
+    else preview.onerror = null;
+  };
+  preview.src = previewSrc(wallpaper);
+  preview.alt = `${wallpaper.category} wallpaper ${wallpaper.id}, ${wallpaper.resolution}`;
   $("m-title").textContent = wallpaper.local ? `Download · ${wallpaper.id}` : `Wallhaven · ${wallpaper.id}`;
   $("m-resolution").textContent = wallpaper.resolution || "—";
   $("m-ratio").textContent = wallpaper.ratio;

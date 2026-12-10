@@ -58,14 +58,8 @@ panel spell it out.
 
 **Apply and save** — hover a tile → *Set wallpaper*, or open the detail panel. The style
 (Fill / Fit / Stretch / Center / Tile / Span) is in the toolbar and the panel. `Save to
-Pictures` copies the full-resolution file to `Pictures\Wallhaven`.
-
-**Preview** — the panel shows the tile's thumbnail at once (never a blank pane), then swaps in
-the full-resolution image — the original URL for a search result, the stored file for a
-download — as soon as it has decoded. A failed full-size load is retried twice with a backoff
-and then reported in the panel (*Full-size image unavailable — showing the thumbnail*) instead
-of silently leaving a blurry preview behind, and a load for a wallpaper you have stepped away
-from can no longer overwrite the one on screen.
+Pictures` copies the full-resolution file to `Pictures\Wallhaven`. The panel renders the
+full-resolution image itself, not the thumbnail.
 
 **Downloads** — a real view of the download folder: resolution, size, timestamp, *Set
 wallpaper* (no second download), one-click *Delete*, checkboxes with **Select all** and
