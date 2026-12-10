@@ -4,6 +4,13 @@ Every entry is a published release; the matching signed artifacts and `latest.js
 [releases page](https://github.com/loaf684/wall-loom/releases). Older installs update themselves
 from that feed, so a version is only ever added here once it is signed and uploaded.
 
+## 0.9.0 — 2026-12-10
+
+- A maximized session opens maximized. The window is created hidden and shown after the
+  window-state plugin has applied the previous geometry, instead of painting the default
+  1360x880 window and maximizing ~0.5 s later — measured: the first visible frame is now the
+  maximized one (was visible at 1576x1052 at 88 ms, maximized at 575 ms).
+
 ## 0.8.8 — 2026-12-10
 
 - The mouse's back/forward side buttons (and `Alt`+`←` / `Alt`+`→`) navigate the app: opening

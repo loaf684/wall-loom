@@ -201,6 +201,13 @@ fn main() {
         .setup(|app| {
             // The download folder is served to the webview for local previews.
             downloads::prepare(app.handle());
+            // The window starts hidden (tauri.conf.json): the window-state plugin applies the
+            // previous session's geometry while the window is being set up, so showing it here
+            // is the first time anything is painted. A session that was maximized opens
+            // maximized instead of displaying the default window for half a second first.
+            if let Some(window) = app.get_webview_window("main") {
+                window.show()?;
+            }
             Ok(())
         })
         .manage(AppState {

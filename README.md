@@ -80,7 +80,9 @@ mouse's side buttons and `Alt`+`←` / `Alt`+`→` behave like a browser's: open
 tag click (which is a search), and switching between search, favorites and downloads are all
 steps you can walk back and forward through, panel included.
 
-**Window and updates** — size, position and maximized state are restored on launch. The
+**Window and updates** — size, position and maximized state are restored on launch. The window
+is created hidden and shown only once that geometry is in place, so a session that was maximized
+opens straight maximized instead of flashing the default window first. The
 sidebar footer shows the version and whether this copy is `installed` or `portable`, checks
 the signed release feed at launch, and offers *Install & restart* when a newer build exists.
 
