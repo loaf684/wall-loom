@@ -4,13 +4,9 @@ use std::path::{Path, PathBuf};
 use crate::api::ApiClient;
 
 /// Download a full-size wallpaper into `dir` (once) and return the local file.
-pub async fn fetch(
-    client: &ApiClient,
-    dir: &Path,
-    url: &str,
-    id: &str,
-) -> Result<PathBuf, String> {
-    if !(url.starts_with("https://w.wallhaven.cc/") || url.starts_with("https://th.wallhaven.cc/")) {
+pub async fn fetch(client: &ApiClient, dir: &Path, url: &str, id: &str) -> Result<PathBuf, String> {
+    if !(url.starts_with("https://w.wallhaven.cc/") || url.starts_with("https://th.wallhaven.cc/"))
+    {
         return Err("Refusing to download from an unknown host".into());
     }
     let dest = dir.join(file_name(url, id));
@@ -50,7 +46,8 @@ pub async fn fetch(
 
     fs::create_dir_all(dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     let staging = dest.with_extension("part");
-    fs::write(&staging, &bytes).map_err(|e| format!("Could not write {}: {e}", staging.display()))?;
+    fs::write(&staging, &bytes)
+        .map_err(|e| format!("Could not write {}: {e}", staging.display()))?;
     fs::rename(&staging, &dest).map_err(|e| format!("Could not save {}: {e}", dest.display()))?;
     Ok(dest)
 }
@@ -211,13 +208,22 @@ mod tests {
     #[test]
     fn file_names_come_from_the_wallpaper_id_and_never_traverse() {
         assert_eq!(
-            file_name("https://w.wallhaven.cc/full/21/wallhaven-21jqlg.png", "21jqlg"),
+            file_name(
+                "https://w.wallhaven.cc/full/21/wallhaven-21jqlg.png",
+                "21jqlg"
+            ),
             "21jqlg.png"
         );
         assert_eq!(
-            file_name("https://w.wallhaven.cc/full/ab/wallhaven-abc.jpeg", "../../evil"),
+            file_name(
+                "https://w.wallhaven.cc/full/ab/wallhaven-abc.jpeg",
+                "../../evil"
+            ),
             "evil.jpeg"
         );
-        assert_eq!(file_name("https://th.wallhaven.cc/lg/21/21jqlg.jpg", ""), "21jqlg.jpg");
+        assert_eq!(
+            file_name("https://th.wallhaven.cc/lg/21/21jqlg.jpg", ""),
+            "21jqlg.jpg"
+        );
     }
 }

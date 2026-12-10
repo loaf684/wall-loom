@@ -1,163 +1,205 @@
 # WallLoom
 
-Lightweight Windows desktop app to browse [Wallhaven](https://wallhaven.cc) and set the desktop
-wallpaper. Rust + Tauri 2 shell, no Node.js build step — the UI is plain HTML/CSS/JS shipped
-as-is, and every network call goes through the Rust side (rate-limited, page-cached).
+[![release](https://img.shields.io/github/v/release/loaf684/wall-loom?label=release)](https://github.com/loaf684/wall-loom/releases)
+[![license](https://img.shields.io/github/license/loaf684/wall-loom)](LICENSE)
+![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6)
+![tauri](https://img.shields.io/badge/Tauri-2-24C8DB)
+![rust](https://img.shields.io/badge/Rust-1.77%2B-000000)
 
-Repository: <https://github.com/loaf684/wall-loom>
+A lightweight Windows desktop app to browse [Wallhaven](https://wallhaven.cc) and set the
+desktop wallpaper. Rust + Tauri 2 shell around a plain HTML/CSS/JS UI — no bundler, no Node
+build step, no runtime to install beyond the WebView2 that ships with Windows.
+
+API calls go through Rust — rate-limited to one request per 1.4 s against Wallhaven's 45/min
+limit and page-cached in memory. The webview cannot call the API itself: the CSP allows
+`connect-src 'self' ipc:` only. Images are the exception, loaded straight from Wallhaven's
+`th.*` / `w.*` hosts by `img-src https:`.
+
+```text
+┌ top bar ─────────────────────────────────────────────────────────────┐
+│ WallLoom   [ search…            ▾ tag suggestions ]  Favorites  Downloads │
+├ sidebar ─────────────┬ grid ───────────────────────────────────────────┤
+│ Search              │  ┌──────┐ ┌──┐ ┌────────┐ ┌──┐                  │
+│ Category / Purity   │  │16:10 │ │2:3│ │ 21:9   │ │2:3│   ← tiles keep   │
+│ Sorting / Order     │  └──────┘ └──┘ └────────┘ └──┘     their own shape │
+│ Resolution / Ratios │                                                    │
+│ Color / API key     │  hover a tile → Set wallpaper · Save · Details     │
+└─────────────────────┴────────────────────────────────────────────────────┘
+```
+
+**Contents** — [Features](#features) · [Install](#install) · [API key](#api-key) · [Keyboard](#keyboard)
+· [Data on disk](#data-on-disk) · [Architecture](#architecture) · [Development](#development)
+· [Releasing](#releasing) · [Notes & limits](#notes--limits) · [Licence](#licence)
+
+## Features
+
+**Search and filter** — every Wallhaven search parameter the app needs is in the sidebar,
+grouped and collapsible:
+
+| Group | What it sends |
+|---|---|
+| Search | `q` free text — `+tag`, `-tag`, `@user`, `id:<n>`, `type:png`, `like:<id>` all work |
+| Category / Purity | `categories` (general/anime/people), `purity` (sfw/sketchy/nsfw) bits |
+| Sorting / Order | `sorting` — date added, **hot**, relevance, random, views, favorites, toplist — plus `order` and a toplist range |
+| Seed | `seed`, written back automatically for random sorting so pages do not repeat |
+| Resolution | `atleast` minimum resolution, or exact `resolutions` |
+| Ratios | `ratios` — the chips are `16x9`, `16x10`, `21x9`, `32x9`, `48x9`, `4x3`, `5x4`, `3x2`, `1x1`, `9x16`, `10x16`, `9x18`, `9x21`, `9x32`, `2x3`, `3x4`, `4x5`, and the **All wide** / **All portrait** presets send Wallhaven's own `landscape` / `portrait` keywords |
+| Color | `colors` |
+| API key | `apikey` — unlocks sketchy/nsfw and the higher rate limit |
+
+Invalid combinations are rejected in Rust before a request is spent (`api::build_query`).
+
+**Tiles** — a tile takes the wallpaper's own aspect ratio, so nothing is cropped into a frame
+that is not its shape: a landscape fills a column at 2.35:1 / 16:9 / 3:2 / 16:10, a portrait
+gets two thirds of a column at 2:3 / 3:4 / 9:16, a square 80%. Purity rides the tile border
+(SFW plain, sketchy amber, NSFW red) and never colour alone — the tile's `alt` and the detail
+panel spell it out.
+
+**Apply and save** — hover a tile → *Set wallpaper*, or open the detail panel. The style
+(Fill / Fit / Stretch / Center / Tile / Span) is in the toolbar and the panel. `Save to
+Pictures` copies the full-resolution file to `Pictures\Wallhaven`. The panel renders the
+full-resolution image itself, not the thumbnail.
+
+**Downloads** — a real view of the download folder: resolution, size, timestamp, *Set
+wallpaper* (no second download), one-click *Delete*, checkboxes with **Select all** and
+`Delete N files`, *Open folder*, **Change folder…** and **Use default folder**. Files
+downloaded before 0.2.0 have no recorded metadata, so they are listed by file name and open
+full size in the panel instead of being decoded per tile.
+
+**Favorites** — the heart on a tile or in the panel stores the wallpaper locally, metadata
+included. Wallhaven's API is read-only for favourites, so this list is device-local.
+
+**Tags** — the detail panel lists the wallpaper's Wallhaven tags (categories included) and
+each tag opens that tag's exact `id:<n>` feed; tags that name a person — `Models`, `Artists`,
+`Characters`, `Fictional Characters` — wear one violet accent. Typing in the search box
+suggests tag names from a cached dictionary and jumps straight to the tag on Enter.
+
+**Window and updates** — size, position and maximized state are restored on launch. The
+sidebar footer shows the version and whether this copy is `installed` or `portable`, checks
+the signed release feed at launch, and offers *Install & restart* when a newer build exists.
 
 ## Install
 
-Two builds are published for every release (Windows x64):
+Windows x64, two builds per release:
 
-- **`WallLoom_<version>_x64-setup.exe`** — NSIS installer, installs **for all users** into
-  `C:\Program Files\WallLoom` (`bundle.windows.nsis.installMode: "perMachine"`). Windows shows
-  a UAC prompt once: that directory and the machine-wide uninstall entry need administrator
-  rights. Adds a Start Menu entry and an uninstaller. Installed copies **auto-update**: the app
-  checks the release feed at launch and offers *Install & restart* when a signed newer build
-  exists; the update runs the same installer, so it prompts for elevation as well.
-- **`WallLoom_<version>_portable_x64.zip`** — the same app as a single exe, no install
-  state. A portable copy cannot be replaced while it runs, so its update prompt opens the
-  release page instead of installing over itself.
+| Asset | What it is |
+|---|---|
+| `WallLoom_<version>_x64-setup.exe` | NSIS installer, installs **for all users** into `C:\Program Files\WallLoom` with a machine-wide uninstall entry, Start Menu entry and uninstaller. Windows shows one UAC prompt — that directory needs administrator rights. Installed copies auto-update: the updater runs the same signed installer, so an update prompts for elevation too. |
+| `WallLoom_<version>_portable_x64.zip` | the same app as a single `wallloom.exe`, no install state. A portable copy cannot be replaced while it runs, so its update prompt opens the release page instead. |
 
 Neither build needs Node.js or a Rust toolchain; both need the WebView2 runtime (present on
 Windows 10/11).
 
-## Run from source
+### Run from source
 
 ```sh
 git clone https://github.com/loaf684/wall-loom
 cd wall-loom/src-tauri
-cargo run              # debug window
-cargo build --release  # target/release/wallloom.exe
+cargo run               # dev window
+cargo build --release   # target/release/wallloom.exe
 ```
 
-First build takes a few minutes (Tauri + wry). Nothing else to install besides a Rust
-toolchain with the MSVC linker and the WebView2 runtime.
+The first build takes a few minutes (Tauri + wry). Requirements: Rust 1.77+ with the MSVC
+toolchain, and Node.js only if you want the Tauri CLI for bundling.
 
-Building the installer instead of the bare exe:
+## API key
+
+A 32-character key from <https://wallhaven.cc/settings/account>, pasted into the sidebar's
+*API key* field (the eye button inside the field reveals it). Without a key Wallhaven returns
+SFW results only and applies a stricter rate limit; with one, sketchy/nsfw wallpapers and the
+full 45 req/min apply. The key is stored per user on that device and sent only to Wallhaven.
+
+`ui/config.js` ships with an empty `defaultApiKey` so a fresh clone never carries someone
+else's key. Putting your own key there prefills it on first run — that file is tracked, so
+keep that to your own clone, and rotate any key that has been pushed to a public remote.
+
+## Keyboard
+
+| Key | Action |
+|---|---|
+| `/` or `Ctrl`+`K` | focus the search box |
+| `↑` / `↓` (search box) | move through tag suggestions, `Enter` opens that tag, `Esc` closes the list |
+| `Enter` / `Space` on a focused tile | open the detail panel |
+| `←` / `→` or `↑` / `↓` (panel) | previous / next wallpaper |
+| `Esc` | close the panel; focus returns to the tile you opened |
+
+The suggestion list follows the ARIA combobox pattern (`role="listbox"`, `aria-expanded`,
+`aria-activedescendant`); the panel is a modal dialog with the background marked `inert`.
+
+## Data on disk
+
+| What | Where |
+|---|---|
+| Download folder (default) | `%LOCALAPPDATA%\com.wallloom.app\wallpapers` — *Change folder…* points it anywhere, *Use default folder* puts it back |
+| Download folder setting | `%APPDATA%\com.wallloom.app\settings.json` |
+| Metadata for downloaded files | `%APPDATA%\com.wallloom.app\downloads.json` |
+| Tag dictionary for suggestions | `%APPDATA%\com.wallloom.app\tags.json` |
+| Window size / position | `%APPDATA%\com.wallloom.app\.window-state.json` |
+| Filters, style, favourites, API key | the webview's `localStorage` (`%LOCALAPPDATA%\com.wallloom.app\EBWebView`) |
+| Installation | `C:\Program Files\WallLoom` (per-machine) — a portable copy keeps everything next to the exe |
+
+The uninstaller removes the program and, only if you tick *delete app data*, the app's own
+folders; your download folder is never touched. Changing the download folder never moves or
+deletes files that are already there.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  UI["ui/ — index.html · styles.css · app.js<br/>no bundler, restored from disk by Tauri"]
+  CMD{{"Tauri commands (main.rs)"}}
+  API["api.rs<br/>filter validation · 1.4 s throttle · page + tag caches"]
+  TAG["tags.rs<br/>weekly sweep of the site's tag listings"]
+  DL["downloads.rs<br/>folder, listing, metadata index, delete"]
+  WP["wallpaper.rs<br/>SystemParametersInfoW + registry style"]
+  WH[("wallhaven.cc/api/v1")]
+  SITE[("wallhaven.cc/tags/*")]
+  FILES[("download folder")]
+  REG[("current user wallpaper settings")]
+
+  UI -- invoke --> CMD
+  CMD --> API --> WH
+  CMD --> TAG --> SITE
+  CMD --> DL --> FILES
+  CMD --> WP --> REG
+```
+
+| Path | Responsibility |
+|---|---|
+| `src-tauri/src/api.rs` | Wallhaven client: filter validation and query building, 1.4 s request throttle, LRU page cache, per-wallpaper tag fetch |
+| `src-tauri/src/wallpaper.rs` | download, registry style (`WallpaperStyle` / `TileWallpaper`), `SystemParametersInfoW(SPI_SETDESKWALLPAPER)` |
+| `src-tauri/src/downloads.rs` | download folder (configurable, resettable, path guards), on-disk listing, metadata index, delete/reveal, copy out |
+| `src-tauri/src/tags.rs` | tag dictionary: 13 listing pages swept once a week, merged with everything the API reports, cached in `tags.json` |
+| `src-tauri/src/main.rs` | the command surface: `search`, `wallpaper_tags`, `tag_dictionary`, `apply_wallpaper`, `apply_download`, `save_wallpaper`, `downloads_*`, `open_url`, `app_version`, `build_kind` |
+| `src-tauri/capabilities/` | window permissions — core defaults, `updater:default`, `dialog:allow-open` (nothing else) |
+| `ui/` | `index.html`, `styles.css`, `app.js`, `config.js`; no build step, edited directly |
+| `ui/fonts/` | Fira Sans / Fira Code latin subsets (SIL OFL, licence files included) |
+| `src-tauri/icons/` | app icon set — 1024 px master, 32/128/256 px PNGs, multi-resolution ICO |
+
+## Development
 
 ```sh
-# from the repository root
-npx @tauri-apps/cli@2 build --bundles nsis
+cd src-tauri
+cargo test          # 15 unit tests: query building, purity/key gating, path guards, tag parsing
+cargo fmt --check
+cargo clippy --all-targets
 ```
 
-## Use
-
-- **Filters** (sidebar, collapsible groups): search text, category bits, purity, sorting/order,
-  toplist range, random seed, minimum resolution, exact resolutions, aspect ratios, color match,
-  API key. The ratio chips are Wallhaven's named ratios (`16x9` … `3x2`, `2x3`); the **All wide**
-  / **All portrait** presets send Wallhaven's own `landscape` / `portrait` keywords, exactly like
-  the checkboxes on wallhaven.cc — the named wide ratios alone drop most landscape wallpapers
-  (a 3:2 image is wide, but `3x2` has to be selected for that).
-- **Favorites**: the heart on a tile (or in the detail panel) stores that wallpaper locally,
-  metadata included; **Favorites** in the top bar browses them without a network request.
-  Wallhaven's API is read-only for favourites, so this list is device-local.
-- **Downloads**: every file the app fetches lands in the download folder shown at the top of
-  this view (`%LOCALAPPDATA%\com.wallloom.app\wallpapers` by default, **Change folder…** picks
-  another one with the native dialog, **Use default folder** puts it back — files already
-  downloaded are never moved or deleted by either). Each tile shows the file's resolution,
-  size and timestamp, with *Set wallpaper* (no second download) and a one-click *Delete*;
-  **Select all** and the per-tile checkboxes delete any number of files in one action
-  (`Delete N files`).
-  *Open folder* reveals the download folder in Explorer. Files downloaded before this version
-  have no recorded metadata, so they are listed by file name and open full size in the detail
-  panel; everything downloaded from now on shows a real thumbnail. The setting and the
-  metadata index live in `%APPDATA%\com.wallloom.app\settings.json` and `downloads.json`.
-- **Tiles**: every tile takes the wallpaper's own shape — a landscape fills a column at its own
-  ratio, a portrait gets two thirds of a column (a full-width 2:3 tile would stand 1.6x as tall
-  as its neighbour and swamp the row), a square tile 80% — each centred in its cell. All of them
-  load Wallhaven's `thumbs.original` rather than the `lg` thumbnail: `small`/`lg` are 16:9 crops
-  of the wallpaper, so any other shape would show a zoomed crop instead of the whole image.
-- **Sorting**: date added, **hot**, relevance, random, views, favorites, toplist (with range).
-- **Apply**: pick a thumbnail → `Set wallpaper`, or hover the card. The apply style
-  (Fill/Fit/Stretch/Center/Tile/Span) is in the toolbar and in the detail panel. The detail
-  panel renders the full-resolution image itself (the original for a Wallhaven result, the
-  stored file for a download), falling back to the thumbnail if that load fails.
-- **Tags**: the detail panel lists the wallpaper's Wallhaven tags — search listings carry none,
-  so it is one cached `api/v1/w/{id}` request per wallpaper. Clicking a tag runs that tag's
-  exact `id:<n>` search (the same query wallhaven.cc's own tag pages use), and the filter note
-  shows the resolved tag name instead of the raw query.
-- **Search suggestions**: typing a tag name in the search box lists matching tags (name and
-  category); Enter on the highlighted one — or a click — jumps straight to that tag's `id:<n>`
-  feed. Wallhaven's API has no tag search (`/api/v1/tags` is a 404), so the names come from a
-  cached sweep of the site's public tag listings (13 pages, refreshed weekly into
-  `%APPDATA%\com.wallloom.app\tags.json`) plus every tag the API has already returned for a
-  wallpaper. If the sweep fails the box stays a plain search field. Tags that name a person
-  (Wallhaven's `Models`, `Artists`, `Characters`, `Fictional Characters` categories — not
-  `People`, which holds poses and body attributes) get one violet accent; the tag's own
-  category decides it, never the wallpaper's purity. A listing page only knows the coarse
-  category, so tags the API has returned are upgraded to the real one as they are seen.
-- `Save to Pictures` copies the full-resolution file to `Pictures\Wallhaven`, from the
-  network or from an existing download.
-- Filters, style, panel state and API key persist locally (`localStorage`).
-- **Updates** (sidebar footer): shows the running version and whether this copy is
-  `installed` or `portable`, checks the release feed at launch, and offers
-  *Install & restart* when a signed newer build exists. The check is silent and never blocks
-  the app when the network is down.
-- Keyboard: `/` or `Ctrl+K` focuses search, `↑`/`↓` (or `←`/`→`) move through wallpapers in the
-  detail panel, `Esc` closes it, and focus returns to the thumbnail you opened it from.
-- The window size, position and maximized state are restored on the next launch
-  (`%APPDATA%\com.wallloom.app\.window-state.json`).
-
-**API key**: 32-character key from `https://wallhaven.cc/settings/account`. Paste it into the
-API key field in the sidebar — it is remembered on that device. Without a key Wallhaven
-returns SFW results only and applies a stricter rate limit; the app keeps a 1.4 s gap between
-calls and caches pages in memory to stay under 45 req/min.
-
-`ui/config.js` ships with an empty `defaultApiKey` so a fresh copy never carries someone
-else's key. Put your own key there if you want it prefilled on first run — it is tracked by
-this repository, so keep that to your own clone and never commit a real one. A key that has
-ever reached a public remote should be rotated at
-<https://wallhaven.cc/settings/account>.
-
-## Design system
-
-Visual direction was derived with the `ui-ux-pro-max` skill (run from a checkout of that
-skill, not from this repository), querying for a dense desktop utility dashboard:
-
-```
-"dense desktop utility dashboard dark interface" --design-system --variance 2 --motion 2 --density 8
+```sh
+node --check ui/app.js   # the UI has no build step; this is the syntax check
 ```
 
-Resolved pattern **App Shell (Sidebar + Filterable Data + Detail Panel)** and style
-**Minimalism & Swiss Style**: dark neutral palette with a single green accent, Fira Code
-headings/badges over Fira Sans body (latin subsets bundled in `ui/fonts`, OFL-licensed),
-minimal radii/shadows, motion tokens (150/220/320 ms, exits shorter than entrances),
-`prefers-reduced-motion` support, 2 px focus rings on every control, and measured contrast
-(see the header of `ui/styles.css` for the ratios).
-
-## Icon
-
-The app icon is the WallLoom mark: a W cut out of a green-to-teal woven tile. Sources live in
-`src-tauri/icons` (`icon.png` 1024 px master, `32x32.png`, `128x128.png`, `128x128@2x.png`,
-multi-resolution `icon.ico` with 16–256 px). The in-app top-bar logo is the same geometry as
-inline SVG in `ui/index.html`.
-
-## Layout
-
-```
-src-tauri/src/api.rs        Wallhaven client: filter validation, query building, page/tag caches, throttle
-src-tauri/src/wallpaper.rs  download + registry style (WallpaperStyle/TileWallpaper) + SystemParametersInfoW
-src-tauri/src/downloads.rs  download folder (configurable + resettable), on-disk listing, delete/reveal, metadata index
-src-tauri/src/tags.rs       tag suggestions: weekly sweep of the site's tag listings, cached in tags.json
-src-tauri/src/main.rs       Tauri commands: search, wallpaper_tags, tag_dictionary, apply_wallpaper, apply_download,
-                            save_wallpaper, downloads_*, open_url, app_version, build_kind
-src-tauri/capabilities/     window permissions (core defaults + updater + dialog)
-src-tauri/icons/            app icon set (PNG + ICO)
-ui/                         index.html, styles.css, app.js, config.js (no bundler)
-ui/fonts/                   Fira Sans / Fira Code latin subsets + SIL OFL licenses
-```
-
-`cargo test` covers the filter→query mapping, purity/API-key gating, the style registry
-values and the download-folder path guards.
+The UI is one plain JavaScript file (`ui/app.js`) that `ui/index.html` loads directly — no
+bundler, no transpiler, no module graph. Tauri embeds `ui/` into the binary at build time, so a
+UI change needs a rebuild; there is no hot reload unless you point `build.devUrl` at a dev
+server.
 
 ## Releasing
 
-Updates are signature-verified, so a release is only installable by the app if it was signed
-with the private key that matches `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
-That keypair cannot be replaced later without breaking updates for installed copies — keep
-`%USERPROFILE%\.tauri\wallloom.key` safe (and never commit it; it is not in this repository).
+Updates are signature-verified: a release is only installable if it was signed with the
+private key matching `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`. That keypair
+cannot be replaced later without breaking updates for installed copies — keep
+`%USERPROFILE%\.tauri\wallloom.key` safe and never commit it.
 
 ```sh
 # 1. bump the version in src-tauri/tauri.conf.json and src-tauri/Cargo.toml
@@ -169,20 +211,37 @@ npx @tauri-apps/cli@2 build --bundles nsis
 cd src-tauri/target/release && zip WallLoom_<version>_portable_x64.zip wallloom.exe
 ```
 
-Release assets — the update feed needs all three, and the signature is copied *into*
-`latest.json` (the `.sig` file itself stays local, uploading it would be dead weight):
+The update feed needs all three assets. The signature is copied *into* `latest.json`, so the
+`.sig` file stays local — uploading it would be dead weight:
 
 | Asset | Purpose |
 |---|---|
 | `WallLoom_<version>_x64-setup.exe` | installer; also the artifact the updater downloads |
 | `WallLoom_<version>_portable_x64.zip` | portable build, manual updates |
-| `latest.json` | `version` + `platforms["windows-x86_64"].{signature,url}`; the version must be higher than the running one |
+| `latest.json` | `version`, `notes`, `pub_date` and `platforms["windows-x86_64"].{signature,url}`; the version must be the highest published one |
 
-## Notes
+Feed URL: `https://github.com/loaf684/wall-loom/releases/latest/download/latest.json` (baked in
+at build time — a fork needs its own build). GitHub's CDN caches that path for a few minutes
+after a publish, so a check immediately after uploading may still see the previous version.
 
-- `hot` is an undocumented sorting value that the endpoint honours distinctly from toplist;
-  if a deployment ignores it, results fall back to date added.
+## Notes & limits
+
+- `hot` is an undocumented Wallhaven sorting value the endpoint honours distinctly from
+  toplist; if a deployment ignores it, results fall back to date added.
 - Only `w.wallhaven.cc` / `th.wallhaven.cc` downloads and `wallhaven.cc` links are allowed.
-- Local previews in the Downloads view are served through Tauri's asset protocol, scoped at
-  runtime to the chosen download folder only.
-- Linux/macOS builds compile; setting the wallpaper returns "only supported on Windows".
+- Wallhaven's `small` / `lg` thumbnails are 16:9 crops of the wallpaper, so tiles load
+  `thumbs.original` (aspect-correct, ~300 px on its long side) instead — correct framing rather
+  than maximum sharpness; the detail panel fetches the full-resolution image.
+- The tag dictionary is scraped from Wallhaven's public tag listings because the API has no tag
+  search (`/api/v1/tags` is a 404). 13 pages, once a week, and a failed sweep simply leaves the
+  search box as it was.
+- Local previews use Tauri's asset protocol, scoped at runtime to the download folder only.
+- The installer is per-machine, so the in-app updater asks for administrator rights each time.
+- Linux and macOS builds compile; setting the wallpaper returns "only supported on Windows".
+
+## Licence
+
+[MIT](LICENSE) for this repository's code. Third-party: Tauri and its plugins are
+MIT/Apache-2.0, Fira Sans and Fira Code are SIL OFL (licence files in `ui/fonts/`), and no
+Wallhaven content is bundled — every wallpaper stays on Wallhaven's servers or in your own
+download folder.

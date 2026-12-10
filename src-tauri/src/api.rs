@@ -231,7 +231,11 @@ pub fn build_query(filters: &Filters) -> Result<Vec<(String, String)>, String> {
         .find(|s| **s == filters.sorting)
         .copied()
         .unwrap_or("date_added");
-    let order = if filters.order == "asc" { "asc" } else { "desc" };
+    let order = if filters.order == "asc" {
+        "asc"
+    } else {
+        "desc"
+    };
 
     let mut pairs: Vec<(String, String)> = vec![
         ("categories".into(), categories),
@@ -536,7 +540,13 @@ mod tests {
     fn ratio_keywords_pass_and_junk_is_dropped() {
         // "All Wide" is a keyword filter, not the list of named wide ratios.
         let pairs = build_query(&Filters {
-            ratios: vec!["landscape".into(), "portrait".into(), "16x9".into(), "bogus".into(), "9".into()],
+            ratios: vec![
+                "landscape".into(),
+                "portrait".into(),
+                "16x9".into(),
+                "bogus".into(),
+                "9".into(),
+            ],
             ..filters()
         })
         .unwrap();
@@ -581,6 +591,9 @@ mod tests {
             ..filters()
         })
         .unwrap();
-        assert_eq!(value(&pairs, "apikey"), Some("0123456789abcdef0123456789abcdef"));
+        assert_eq!(
+            value(&pairs, "apikey"),
+            Some("0123456789abcdef0123456789abcdef")
+        );
     }
 }

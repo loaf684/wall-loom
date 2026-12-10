@@ -126,8 +126,12 @@ impl TagStore {
         }
         inner.loaded = true;
         let Some(path) = cache_path(app) else { return };
-        let Ok(text) = std::fs::read_to_string(&path) else { return };
-        let Ok(stored) = serde_json::from_str::<Stored>(&text) else { return };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        let Ok(stored) = serde_json::from_str::<Stored>(&text) else {
+            return;
+        };
         if stored.version != VERSION {
             return;
         }
@@ -153,7 +157,9 @@ impl TagStore {
                 attempted: inner.attempted,
                 tags: inner.entries.clone(),
             };
-            let Ok(text) = serde_json::to_string(&stored) else { return };
+            let Ok(text) = serde_json::to_string(&stored) else {
+                return;
+            };
             inner.last_save = Some(Instant::now());
             (text, path)
         };
@@ -168,11 +174,14 @@ impl TagStore {
         self.load(app);
         let added = {
             let mut inner = self.inner.lock().unwrap();
-            inner.merge(tags.iter().map(|tag| TagEntry {
-                id: tag.id,
-                name: tag.name.clone(),
-                category: tag.category.clone(),
-            }), true)
+            inner.merge(
+                tags.iter().map(|tag| TagEntry {
+                    id: tag.id,
+                    name: tag.name.clone(),
+                    category: tag.category.clone(),
+                }),
+                true,
+            )
         };
         if added {
             self.save(app, false);
@@ -250,10 +259,18 @@ async fn sweep(http: &reqwest::Client) -> Vec<TagEntry> {
 fn parse(html: &str) -> Vec<TagEntry> {
     let mut out = Vec::new();
     for row in html.split("taglist-tagmain").skip(1) {
-        let Some(rest) = row.split_once("href=\"https://wallhaven.cc/tag/") else { continue };
-        let Some((id, rest)) = rest.1.split_once('"') else { continue };
-        let Ok(id) = id.trim().parse::<u64>() else { continue };
-        let Some(name) = anchor_text(rest) else { continue };
+        let Some(rest) = row.split_once("href=\"https://wallhaven.cc/tag/") else {
+            continue;
+        };
+        let Some((id, rest)) = rest.1.split_once('"') else {
+            continue;
+        };
+        let Ok(id) = id.trim().parse::<u64>() else {
+            continue;
+        };
+        let Some(name) = anchor_text(rest) else {
+            continue;
+        };
         let category = rest
             .split_once("href=\"https://wallhaven.cc/tags/")
             .and_then(|(_, tail)| anchor_text(tail))
@@ -338,7 +355,10 @@ mod tests {
     #[test]
     fn broken_markup_yields_nothing_instead_of_garbage() {
         assert!(parse("<html><body>no rows here</body></html>").is_empty());
-        assert!(parse(r#"<div class="taglist-tagmain">href="https://wallhaven.cc/tag/x"</div>"#).is_empty());
+        assert!(
+            parse(r#"<div class="taglist-tagmain">href="https://wallhaven.cc/tag/x"</div>"#)
+                .is_empty()
+        );
     }
 
     #[test]

@@ -59,11 +59,17 @@ fn plain(path: &Path) -> String {
 }
 
 fn stem(file: &str) -> String {
-    file.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(file).to_string()
+    file.rsplit_once('.')
+        .map(|(stem, _)| stem)
+        .unwrap_or(file)
+        .to_string()
 }
 
 fn is_image(file: &str) -> bool {
-    let extension = file.rsplit_once('.').map(|(_, ext)| ext).unwrap_or_default();
+    let extension = file
+        .rsplit_once('.')
+        .map(|(_, ext)| ext)
+        .unwrap_or_default();
     IMAGE_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
 }
 
@@ -90,7 +96,8 @@ fn settings(app: &AppHandle) -> Settings {
 fn write_settings(app: &AppHandle, settings: &Settings) -> Result<(), String> {
     let path = config_path(app, "settings.json").ok_or("No settings folder")?;
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Could not create {}: {e}", parent.display()))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Could not create {}: {e}", parent.display()))?;
     }
     let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
     fs::write(&path, text).map_err(|e| format!("Could not write {}: {e}", path.display()))
@@ -158,7 +165,8 @@ fn read_index(app: &AppHandle) -> HashMap<String, Meta> {
 fn write_index(app: &AppHandle, index: &HashMap<String, Meta>) -> Result<(), String> {
     let path = config_path(app, "downloads.json").ok_or("No settings folder")?;
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Could not create {}: {e}", parent.display()))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Could not create {}: {e}", parent.display()))?;
     }
     let text = serde_json::to_string_pretty(index).map_err(|e| e.to_string())?;
     fs::write(&path, text).map_err(|e| format!("Could not write {}: {e}", path.display()))
@@ -166,7 +174,11 @@ fn write_index(app: &AppHandle, index: &HashMap<String, Meta>) -> Result<(), Str
 
 /// Record what a stored file is, so the Downloads view can show more than a file name.
 pub fn remember(app: &AppHandle, path: &Path, meta: &Meta) {
-    let Some(file) = path.file_name().and_then(|name| name.to_str()).map(str::to_string) else {
+    let Some(file) = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(str::to_string)
+    else {
         return;
     };
     let mut entry = meta.clone();
@@ -192,7 +204,11 @@ pub fn list(app: &AppHandle) -> Vec<Download> {
         if !path.is_file() {
             continue;
         }
-        let Some(file) = path.file_name().and_then(|name| name.to_str()).map(str::to_string) else {
+        let Some(file) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_string)
+        else {
             continue;
         };
         if !is_image(&file) {
@@ -217,15 +233,19 @@ pub fn list(app: &AppHandle) -> Vec<Download> {
             path: plain(&path),
             bytes,
             modified,
-            id: known.map(|meta| meta.id.clone()).unwrap_or_else(|| stem(&file)),
+            id: known
+                .map(|meta| meta.id.clone())
+                .unwrap_or_else(|| stem(&file)),
             page: known.map(|meta| meta.page.clone()).unwrap_or_default(),
             thumb: known.map(|meta| meta.thumb.clone()).unwrap_or_default(),
-            resolution: known.map(|meta| meta.resolution.clone()).unwrap_or_default(),
+            resolution: known
+                .map(|meta| meta.resolution.clone())
+                .unwrap_or_default(),
             category: known.map(|meta| meta.category.clone()).unwrap_or_default(),
             purity: known.map(|meta| meta.purity.clone()).unwrap_or_default(),
         });
     }
-    out.sort_by(|a, b| b.modified.cmp(&a.modified));
+    out.sort_by_key(|entry| std::cmp::Reverse(entry.modified));
     out
 }
 
@@ -346,7 +366,10 @@ mod tests {
         assert!(safe_join(dir, "sub/dir.jpg").is_err());
         assert!(safe_join(dir, r"sub\dir.jpg").is_err());
         assert!(safe_join(dir, "").is_err());
-        assert_eq!(safe_join(dir, "21jqlg.png").unwrap(), dir.join("21jqlg.png"));
+        assert_eq!(
+            safe_join(dir, "21jqlg.png").unwrap(),
+            dir.join("21jqlg.png")
+        );
     }
 
     #[test]
@@ -360,7 +383,10 @@ mod tests {
 
     #[test]
     fn verbatim_paths_are_printed_plainly() {
-        assert_eq!(plain(Path::new(r"\\?\C:\Users\me\Pictures")), r"C:\Users\me\Pictures");
+        assert_eq!(
+            plain(Path::new(r"\\?\C:\Users\me\Pictures")),
+            r"C:\Users\me\Pictures"
+        );
         assert_eq!(plain(Path::new(r"C:\Users\me")), r"C:\Users\me");
     }
 }

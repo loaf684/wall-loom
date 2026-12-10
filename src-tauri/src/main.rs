@@ -32,7 +32,10 @@ async fn wallpaper_tags(
     id: String,
     apikey: Option<String>,
 ) -> Result<Vec<api::Tag>, String> {
-    let tags = state.api.tags(&id, apikey.as_deref().unwrap_or_default()).await?;
+    let tags = state
+        .api
+        .tags(&id, apikey.as_deref().unwrap_or_default())
+        .await?;
     // Keep what we learned: the next search box suggestion can offer this tag.
     state.tags.observe(&app, &tags);
     Ok(tags)
